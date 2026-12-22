@@ -2,7 +2,6 @@
 
 Nothing here exists yet.
 
-- Settle the reference values for the five failing DaltonLens comparisons.
 - Test a pair across a range of severities, not only one.
 - Raise the threshold for thin lines and small markers.
 - Check continuous colour scales for even steps and order.

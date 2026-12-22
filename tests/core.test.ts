@@ -100,6 +100,18 @@ describe('simulation', () => {
       );
     },
   );
+  it('uses each tritan half-plane on its own side', () => {
+    // Columns of the two libDaltonLens matrices, written out independently of the source file:
+    // red lies on the first side of the plane, green and blue on the second.
+    const encode = (v: number): number => {
+      const c = Math.min(1, Math.max(0, v));
+      return Math.round(255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
+    };
+    const tritan = simulator('tritan', 1);
+    expect(tritan([255, 0, 0])).toEqual([1.01277, -0.01243, 0.07589].map(encode));
+    expect(tritan([0, 255, 0])).toEqual([0.18979, 0.81526, 1.12767].map(encode));
+    expect(tritan([0, 0, 255])).toEqual([-0.12657, 0.1232, 0.24796].map(encode));
+  });
   it('interpolates with the weight in the authors worked example: 0.873 is 0.73 of the way', () => {
     // Pure red in, so the output is the first column of the blended matrix.
     const m = machado.protan[8]!.map((v, i) => v * 0.27 + machado.protan[9]![i]! * 0.73);

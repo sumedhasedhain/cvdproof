@@ -89,6 +89,13 @@ could not run, so it can gate a build.
 - **Repairing.** A search in OKLab looks for the least movement that meets every required limit, and
   every accepted colour is tested as the exact value that is written out.
 
+**Difference from DaltonLens.** The results differ from the released DaltonLens-Python 0.1.5 by up to 9
+of 255 levels on the test colours, for two reasons: how partial protan and deutan severity is
+interpolated, and an XYZ correction for tritan. The second is fixed in the library's later code; the
+first was still in its main branch when checked in December 2026. The tritan simulation takes RGB white
+as its neutral point, not the equal-energy white of the 1997 paper. Numbers are in
+[docs/architecture.md](docs/architecture.md#difference-from-daltonlens).
+
 Sources and details are in [docs/architecture.md](docs/architecture.md).
 
 ## Limits
@@ -133,9 +140,6 @@ npm run lint && npm run typecheck && npm run format:check
 npm run build       # web app in dist/web, command in dist/cli
 npm run screenshots
 ```
-
-Five comparisons with DaltonLens-Python currently fail. They are kept visible on purpose; see
-[known test failures](docs/production-readiness.md#known-test-failures).
 
 ## Licence
 

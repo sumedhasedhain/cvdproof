@@ -10,3 +10,5 @@ First version.
 - Repairs a palette with small changes and writes the recoloured SVG or PNG.
 - Exports CSS, JSON, matplotlib and ggplot2.
 - Web page and command line.
+- Reference values for five simulation comparisons come from the corrected DaltonLens code and from the
+  Machado authors' interpolation rule, not from DaltonLens-Python 0.1.5.

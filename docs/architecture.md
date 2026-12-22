@@ -44,6 +44,36 @@ src/web/             the page, and a worker for slow work
 These are heuristics, with no standard behind them: the pair threshold (10), the greyscale threshold
 (8), the neutral limit (OKLab chroma 0.03) and all the extraction constants.
 
+## Difference from DaltonLens
+
+cvdproof differs from the released DaltonLens-Python 0.1.5. On the 12 test colours, in 8-bit levels:
+
+| Case                | Largest difference |
+| ------------------- | ------------------ |
+| protan 0.35         | 9                  |
+| deutan 0.35         | 7                  |
+| tritan 1            | 4                  |
+| tritan 0.6 and 0.35 | 3                  |
+
+Up to 1 level of each is rounding: the library truncates to 8 bits and cvdproof rounds to nearest.
+
+- **Interpolation of protan and deutan.** The Machado authors blend the two nearest matrices by the
+  distance between them: severity 0.873 has weight 0.73. The library uses the difference in severity,
+  0.073, so results between the table steps stay close to the lower step. At the steps themselves both
+  agree. This was still so in its main branch when checked in December 2026.
+- **Tritan constants.** Release 0.1.5 passes CIE 1931 XYZ values to the Smith and Pokorny matrix, which
+  expects values with the Judd-Vos correction. The library fixed this after the release, in commit
+  [8903697](https://github.com/DaltonLens/DaltonLens-Python/commit/8903697137587f6935cee86324063dd9cfc8d942).
+  cvdproof uses the corrected constants.
+
+The expected values of these five comparisons come from that commit (tritan) and from the authors' rule
+(protan and deutan at 0.35). `tests/data/make_corrected_references.py` produces them and records the
+sources. The other four comparisons use values from 0.1.5.
+
+**Neutral point.** The 1997 paper takes an equal-energy white as the neutral stimulus. cvdproof, like
+DaltonLens by default, uses RGB white, so that white on the screen stays white. Partial tritan severity
+is a linear blend with the original colour, a convention of DaltonLens and not of the paper.
+
 ## Finding colours in a bitmap
 
 1. The most common colour is the background.
