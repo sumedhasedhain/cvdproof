@@ -1,0 +1,48 @@
+{
+  "name": "cvdproof",
+  "version": "0.1.0",
+  "description": "Tests the colours in a real chart for colour-blind readers and repairs the pairs that collide.",
+  "license": "MIT",
+  "author": "Sumedha Sedhain",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "bin": {
+    "cvdproof": "dist/cli/cli.js"
+  },
+  "files": [
+    "dist/cli"
+  ],
+  "scripts": {
+    "dev": "vite --port 4112 --strictPort",
+    "build": "npm run build:cli && vite build",
+    "build:cli": "tsc -p tsconfig.cli.json",
+    "preview": "vite preview --port 4112 --strictPort",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test --grep-invert @screenshots",
+    "screenshots": "playwright test --grep @screenshots"
+  },
+  "dependencies": {
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/pngjs": "^6.0.5",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,6 @@
+dist
+package-lock.json
+tests/data
+tests/fixtures
+docs/evidence
+public
