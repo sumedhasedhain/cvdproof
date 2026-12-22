@@ -100,6 +100,12 @@ describe('simulation', () => {
       );
     },
   );
+  it('interpolates with the weight in the authors worked example: 0.873 is 0.73 of the way', () => {
+    // Pure red in, so the output is the first column of the blended matrix.
+    const m = machado.protan[8]!.map((v, i) => v * 0.27 + machado.protan[9]![i]! * 0.73);
+    const encode = (v: number): number => Math.round(255 * (1.055 * v ** (1 / 2.4) - 0.055));
+    expect(simulator('protan', 0.873)([255, 0, 0])).toEqual([encode(m[0]!), encode(m[3]!), 0]);
+  });
   it('is the identity at severity 0 and keeps white and black at every severity', () => {
     for (const kind of DEFICIENCIES) {
       expect(simulator(kind, 0)([12, 200, 99])).toEqual([12, 200, 99]);

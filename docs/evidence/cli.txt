@@ -1,0 +1,60 @@
+Captured from the built command on the synthetic charts in tests/fixtures.
+
+$ node dist/cli/cli.js tests/fixtures/mpl-lines.svg
+Background  #ffffff
+Colours     #1f77b4 #ff7f0e #2ca02c #d62728
+Not tested  #000000 #b0b0b0 #cccccc (neutral; test with --include-neutrals)
+Note        Translucent colours are measured as they appear on the background, not where they overlap.
+
+FAIL  colour vision: 3 of 6 pairs closer than 10 (CIEDE2000, severity 1)
+      #ff7f0e #2ca02c  normal 55.2  protan 1.4*  deutan 14.5  tritan 51.3
+      #2ca02c #d62728  normal 71.8  protan 24.9  deutan 4.8*  tritan 55.6
+      #1f77b4 #2ca02c  normal 52.6  protan 51.6  deutan 50.5  tritan 9.5*
+warn  contrast: 1 of 4 colours below 3:1 on the background (WCAG 2.2 SC 1.4.11)
+      #ff7f0e  2.53:1
+warn  greyscale print: 1 of 6 pairs closer than 8 in lightness
+[exit status 1]
+
+$ node dist/cli/cli.js tests/fixtures/mpl-lines.svg --fix test-results/repaired.svg
+Background  #ffffff
+Colours     #1f77b4 #ff7f0e #2ca02c #d62728
+Not tested  #000000 #b0b0b0 #cccccc (neutral; test with --include-neutrals)
+Note        Translucent colours are measured as they appear on the background, not where they overlap.
+
+FAIL  colour vision: 3 of 6 pairs closer than 10 (CIEDE2000, severity 1)
+      #ff7f0e #2ca02c  normal 55.2  protan 1.4*  deutan 14.5  tritan 51.3
+      #2ca02c #d62728  normal 71.8  protan 24.9  deutan 4.8*  tritan 55.6
+      #1f77b4 #2ca02c  normal 52.6  protan 51.6  deutan 50.5  tritan 9.5*
+warn  contrast: 1 of 4 colours below 3:1 on the background (WCAG 2.2 SC 1.4.11)
+      #ff7f0e  2.53:1
+warn  greyscale print: 1 of 6 pairs closer than 8 in lightness
+
+Repair      1 of 4 colours changed
+      #2ca02c -> #2fa15f
+Wrote       test-results/repaired.svg
+[exit status 0]
+
+$ node dist/cli/cli.js test-results/repaired.svg
+Background  #ffffff
+Colours     #1f77b4 #ff7f0e #2fa15f #d62728
+Not tested  #000000 #b0b0b0 #cccccc (neutral; test with --include-neutrals)
+Note        Translucent colours are measured as they appear on the background, not where they overlap.
+
+pass  colour vision: 0 of 6 pairs closer than 10 (CIEDE2000, severity 1)
+warn  contrast: 1 of 4 colours below 3:1 on the background (WCAG 2.2 SC 1.4.11)
+      #ff7f0e  2.53:1
+warn  greyscale print: 2 of 6 pairs closer than 8 in lightness
+[exit status 0]
+
+$ node dist/cli/cli.js tests/fixtures/mpl-bars.png --require cvd,contrast --format ggplot
+library(ggplot2)
+
+palette <- c("#00a853", "#d62624", "#32718d", "#f86800", "#8c564b", "#9467bd")
+# Add to a plot: + scale_colour_manual(values = palette)
+# or, for filled marks: + scale_fill_manual(values = palette)
+[exit status 0]
+
+$ node dist/cli/cli.js --colors red,blu
+cvdproof: "blu" is not an opaque colour. Example: #1f77b4
+[exit status 2]
+
