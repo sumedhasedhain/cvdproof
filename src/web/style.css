@@ -1,0 +1,445 @@
+/*
+ * The page uses no hue at all. A neutral grey surround is how printers judge a proof, so the only
+ * colour on screen is the chart's own, and no message here depends on telling colours apart.
+ */
+:root {
+  --surround: #c9c9c9;
+  --paper: #ececec;
+  --ink: #111;
+  --soft: #444;
+  --rule: #767676;
+  color-scheme: light;
+  font:
+    16px/1.45 'Segoe UI',
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--surround);
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0 auto;
+  max-width: 1440px;
+  padding: 0 1.5rem 3rem;
+}
+h1,
+h2,
+button,
+.button,
+th,
+legend,
+.views span {
+  font-family: Bahnschrift, 'DIN Alternate', 'Franklin Gothic Medium', 'Segoe UI', sans-serif;
+  font-weight: 600;
+}
+h1 {
+  margin: 0;
+  font-size: 1.7rem;
+  letter-spacing: -0.02em;
+}
+h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+p {
+  margin: 0;
+}
+code,
+output,
+pre {
+  font-family: ui-monospace, Consolas, Menlo, monospace;
+  font-size: 0.875rem;
+}
+small {
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+.hint {
+  color: var(--soft);
+  font-size: 0.875rem;
+  max-width: 62ch;
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+:focus-visible,
+.switch input:focus-visible + span,
+#file:focus-visible ~ .button,
+.open:has(#file:focus-visible) .button {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  padding: 1rem 0;
+}
+.private {
+  color: #333;
+  font-size: 0.9rem;
+}
+.open {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-left: auto;
+}
+#file {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+button,
+.button,
+select,
+input[type='text'] {
+  min-height: 2.25rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  background: #fff;
+  color: var(--ink);
+  font-size: 0.95rem;
+}
+button,
+.button {
+  cursor: pointer;
+}
+.button {
+  display: inline-block;
+  background: var(--ink);
+  color: #fff;
+}
+button:hover:not(:disabled) {
+  background: #d8d8d8;
+}
+.button:hover:not(:disabled) {
+  background: #3a3a3a;
+}
+button:disabled {
+  border-color: var(--rule);
+  background: transparent;
+  color: #595959;
+  cursor: default;
+}
+input[type='checkbox'],
+input[type='radio'],
+input[type='range'] {
+  accent-color: var(--ink);
+}
+input[type='checkbox'] {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+}
+
+#error {
+  margin-bottom: 1rem;
+  padding: 0.7rem 1rem;
+  background: var(--ink);
+  color: #fff;
+}
+
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(20rem, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+.column {
+  display: grid;
+  gap: 1.5rem;
+  min-width: 0;
+}
+section {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+section:not(.proof) {
+  padding: 1rem 1.1rem 1.2rem;
+  background: var(--paper);
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+}
+.switch {
+  display: flex;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 1px solid var(--ink);
+}
+.switch input {
+  position: absolute;
+  opacity: 0;
+}
+.switch span {
+  display: block;
+  padding: 0.35rem 0.9rem;
+  cursor: pointer;
+}
+.switch input:checked + span {
+  background: var(--ink);
+  color: #fff;
+}
+.switch input:disabled + span {
+  color: #4a4a4a;
+  cursor: default;
+}
+
+/* Crop marks around the proof. */
+.sheet {
+  --mark: linear-gradient(var(--ink), var(--ink));
+  padding: 22px;
+  background:
+    var(--mark) 22px 0 / 1px 14px,
+    var(--mark) 0 22px / 14px 1px,
+    var(--mark) calc(100% - 22px) 0 / 1px 14px,
+    var(--mark) 100% 22px / 14px 1px,
+    var(--mark) 22px 100% / 1px 14px,
+    var(--mark) 0 calc(100% - 22px) / 14px 1px,
+    var(--mark) calc(100% - 22px) 100% / 1px 14px,
+    var(--mark) 100% calc(100% - 22px) / 14px 1px;
+  background-repeat: no-repeat;
+}
+#stage {
+  display: block;
+  width: 100%;
+  max-height: 72vh;
+  object-fit: contain;
+}
+#stage.pick {
+  cursor: crosshair;
+}
+.views {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+.views button {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.35rem 0.35rem 0.5rem;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+}
+.views canvas {
+  width: 100%;
+}
+.views small {
+  color: #333;
+}
+.views button[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--paper);
+  box-shadow: inset 0 -4px var(--ink);
+}
+#busy:empty,
+#copied:empty,
+#outcome:empty,
+#matrix-key:empty,
+#notes:empty,
+#changes:empty {
+  display: none;
+}
+#notes {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+}
+
+table {
+  border-collapse: collapse;
+}
+.inks table {
+  width: 100%;
+}
+.inks th {
+  padding: 0.2rem 0.4rem;
+  font-size: 0.85rem;
+  text-align: left;
+}
+.inks td {
+  padding: 0.3rem 0.4rem;
+  border-top: 1px solid #b5b5b5;
+}
+.inks td:nth-child(3) {
+  font-variant-numeric: tabular-nums;
+}
+.inks small {
+  margin-left: 0.5rem;
+}
+.inks .off .swatch {
+  opacity: 0.45;
+}
+.low {
+  font-weight: 700;
+  text-decoration: underline;
+}
+.swatch {
+  display: inline-block;
+  width: 1.5rem;
+  height: 1.1rem;
+  margin-right: 0.5rem;
+  outline: 1px solid var(--ink);
+  vertical-align: -0.2rem;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.inks .row label {
+  width: 6rem;
+}
+.row input[type='text'] {
+  width: 8rem;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+#matrix th {
+  padding: 0.25rem 0.5rem;
+  text-align: left;
+  white-space: nowrap;
+}
+#matrix th code {
+  font-weight: 400;
+}
+#matrix td {
+  min-width: 5.4rem;
+  padding: 0.25rem 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+#matrix .bad {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  background: #fff;
+  font-weight: 700;
+}
+.patch {
+  display: block;
+  height: 1.4rem;
+  margin-bottom: 0.15rem;
+}
+
+.setting {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 0.1rem 0.75rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid #b5b5b5;
+}
+.setting small {
+  display: block;
+}
+.setting input[type='range'] {
+  grid-row: 2;
+  grid-column: 1;
+  width: 100%;
+  margin: 0;
+}
+.setting output {
+  grid-row: 2;
+  min-width: 2.5rem;
+  text-align: right;
+}
+.require {
+  display: flex;
+  grid-column: 2 / 4;
+  grid-row: 1;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+}
+#changes {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#changes .swatch {
+  width: 2.6rem;
+  margin: 0;
+}
+#changes code {
+  margin-left: 0.6rem;
+}
+.repair button {
+  justify-self: start;
+}
+pre {
+  max-height: 16rem;
+  margin: 0;
+  padding: 0.75rem;
+  overflow: auto;
+  background: #fff;
+}
+
+@media (max-width: 900px) {
+  body {
+    padding: 0 0.9rem 2rem;
+  }
+  main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* One column: check the colours found before reading the results. */
+  .column {
+    display: contents;
+  }
+  .inks {
+    order: 1;
+  }
+  .pairs {
+    order: 2;
+  }
+  .limits {
+    order: 3;
+  }
+  .repair {
+    order: 4;
+  }
+  .export {
+    order: 5;
+  }
+  .open {
+    margin-left: 0;
+  }
+  .views {
+    grid-template-columns: repeat(5, 8.5rem);
+    overflow-x: auto;
+    padding: 4px;
+  }
+}
+@media (max-width: 480px) {
+  .sheet {
+    background: none;
+    padding: 0;
+  }
+  .switch {
+    margin-left: 0;
+  }
+}

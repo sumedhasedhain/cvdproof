@@ -116,6 +116,7 @@ function main(argv: string[]): number {
 
   let doc: SvgDocument | undefined;
   let bitmap: Bitmap | undefined;
+  let lossy = false;
   let background: Rgb = DEFAULTS.background;
   let found: Found[] = [];
   let notes: string[] = [];
@@ -129,8 +130,8 @@ function main(argv: string[]): number {
       extraction = extractSvg(doc);
     } else {
       const image = decodeImage(bytes);
-      bitmap = image.bitmap;
-      extraction = extractRaster(bitmap, image.lossy);
+      ({ bitmap, lossy } = image);
+      extraction = extractRaster(bitmap, lossy);
     }
     ({ background, colours: found, notes } = extraction);
   }
@@ -244,7 +245,7 @@ function main(argv: string[]): number {
     const kind = extname(path).toLowerCase();
     if (doc && kind === '.svg') writeFileSync(path, serialise(recolourSvg(doc, changes)));
     else if (bitmap && kind === '.png') {
-      const fixed = recolourRaster(bitmap, options.background, changes);
+      const fixed = recolourRaster(bitmap, options.background, changes, lossy);
       const png = new PNG({ width: fixed.width, height: fixed.height });
       png.data = Buffer.from(fixed.data);
       writeFileSync(path, PNG.sync.write(png));

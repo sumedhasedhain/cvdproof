@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cvdproof: test chart colours for colour-blind readers</title>
+    <meta
+      name="description"
+      content="Tests the colours in a real chart for colour-blind readers and repairs the pairs that collide. Files stay in your browser."
+    />
+    <link rel="icon" href="./icon.svg" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>cvdproof</h1>
+      <p class="private">Your chart stays in this browser. Nothing is uploaded.</p>
+      <div class="open">
+        <label class="button" for="file">Open chart</label>
+        <input
+          id="file"
+          type="file"
+          accept=".svg,.png,.jpg,.jpeg,image/svg+xml,image/png,image/jpeg"
+        />
+        <label for="sample">Sample</label>
+        <select id="sample"></select>
+      </div>
+    </header>
+    <p id="error" role="alert" hidden></p>
+    <main>
+      <div class="column">
+        <section class="proof" aria-labelledby="proof-title">
+          <div class="bar">
+            <h2 id="proof-title">Proof</h2>
+            <p id="file-name"></p>
+            <fieldset id="side" class="switch">
+              <legend class="hidden">Version shown</legend>
+              <label
+                ><input type="radio" name="side" value="original" checked /><span
+                  >Original</span
+                ></label
+              >
+              <label
+                ><input type="radio" name="side" value="repaired" disabled /><span
+                  >Repaired</span
+                ></label
+              >
+            </fieldset>
+          </div>
+          <div class="sheet"><canvas id="stage" role="img"></canvas></div>
+          <div id="views" class="views" role="group" aria-label="Seen with"></div>
+          <p id="busy" role="status"></p>
+          <ul id="notes"></ul>
+        </section>
+        <section class="pairs" aria-labelledby="pairs-title">
+          <h2 id="pairs-title">Pairs</h2>
+          <p id="verdict" role="status"></p>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table of colour differences">
+            <table id="matrix"></table>
+          </div>
+          <p class="hint" id="matrix-key"></p>
+        </section>
+        <section class="repair" aria-labelledby="repair-title">
+          <h2 id="repair-title">Repair</h2>
+          <button id="repair" class="button">Repair colours</button>
+          <p id="outcome" role="status"></p>
+          <ol id="changes"></ol>
+          <button id="save-chart" class="button" hidden>Save repaired chart</button>
+        </section>
+      </div>
+      <div class="column">
+        <section class="inks" aria-labelledby="inks-title">
+          <h2 id="inks-title">Colours found</h2>
+          <p class="hint">
+            Untick what is not data. To add a colour, click it in the original proof or type it
+            here.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Test</th>
+                <th scope="col">Colour</th>
+                <th scope="col">Contrast</th>
+                <th scope="col">Keep as is</th>
+              </tr>
+            </thead>
+            <tbody id="inks"></tbody>
+          </table>
+          <form id="add" class="row">
+            <label for="add-colour">Add colour</label>
+            <input
+              id="add-colour"
+              type="text"
+              placeholder="#1f77b4"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button>Add</button>
+          </form>
+          <form id="background-form" class="row">
+            <label for="background">Background</label>
+            <input id="background" type="text" autocomplete="off" spellcheck="false" />
+            <button>Set</button>
+          </form>
+        </section>
+        <section class="limits" aria-labelledby="limits-title">
+          <h2 id="limits-title">Limits</h2>
+          <div id="settings"></div>
+          <p class="hint">
+            The difference and lightness limits are rules of thumb, and simulation is an
+            approximation. A pass is not proof that every reader can tell the colours apart.
+          </p>
+        </section>
+        <section class="export" aria-labelledby="export-title">
+          <h2 id="export-title">Export</h2>
+          <div class="row">
+            <label for="format">Format</label>
+            <select id="format">
+              <option value="css">CSS variables</option>
+              <option value="json">JSON report</option>
+              <option value="matplotlib">matplotlib</option>
+              <option value="ggplot">ggplot2</option>
+            </select>
+            <button id="copy">Copy</button>
+            <button id="save-export">Save</button>
+          </div>
+          <pre id="snippet" tabindex="0" role="region" aria-label="Export preview"></pre>
+          <p id="copied" role="status"></p>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

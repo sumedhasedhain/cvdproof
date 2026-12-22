@@ -86,6 +86,32 @@ function isBlend(p: number, n1: number, n2: number): boolean {
   return t > 0.04 && t < 0.96 && off < 8;
 }
 
+/**
+ * True for a JPEG that was saved again as a PNG. Compression leaves pixels that are almost, but not
+ * quite, the background colour and that touch nothing else. Anti-aliased pixels always touch a mark.
+ */
+function isNoisy(px: Int32Array, width: number, background: Rgb): boolean {
+  const off = (v: number | undefined): number =>
+    v === undefined
+      ? 0
+      : Math.max(
+          Math.abs((v >> 16) - background[0]),
+          Math.abs(((v >> 8) & 255) - background[1]),
+          Math.abs((v & 255) - background[2]),
+        );
+  let noise = 0;
+  const kinds = new Set<number>();
+  px.forEach((v, i) => {
+    const own = off(v);
+    if (own === 0 || own > 6) return;
+    if ([i - 1, i + 1, i - width, i + width].every((k) => off(px[k]) <= 6)) {
+      noise++;
+      kinds.add(v);
+    }
+  });
+  return kinds.size >= 12 && noise > px.length * 0.002;
+}
+
 interface Cluster {
   key: number;
   lab: Lab;
@@ -171,10 +197,9 @@ function layout(
  * 4. Specks too small to be a mark are dropped: coloured fringes around text.
  * 5. A colour between two others is dropped if it is rare or mostly hugs one of them: a blurred edge.
  */
-export function extractRaster(bitmap: Bitmap, lossy = false): Extraction {
+export function extractRaster(bitmap: Bitmap, fromJpeg = false): Extraction {
   const { width, height } = bitmap;
   const px = flatten(bitmap);
-  const radius = lossy ? 0.035 : 0.012;
 
   const all = new Map<number, number>();
   for (const v of px) all.set(v, (all.get(v) ?? 0) + 1);
@@ -182,6 +207,8 @@ export function extractRaster(bitmap: Bitmap, lossy = false): Extraction {
   let most = 0;
   for (const [v, n] of all) if (n > most) [backgroundKey, most] = [v, n];
   const background = unpack(backgroundKey);
+  const lossy = fromJpeg || isNoisy(px, width, background);
+  const radius = lossy ? 0.035 : 0.012;
 
   const near = (a: number, b: number): boolean => {
     if (a === b) return true;
@@ -334,6 +361,7 @@ export function recolourRaster(
   bitmap: Bitmap,
   background: Rgb,
   changes: readonly { from: Rgb; to: Rgb }[],
+  lossy = false,
 ): Bitmap {
   const fixed: Rgb[] = [background, [0, 0, 0], [255, 255, 255]];
   const anchors = [
@@ -345,8 +373,15 @@ export function recolourRaster(
   return mapPixels(bitmap, (p) => {
     const exact = anchors.find((a) => a.from.every((v, i) => v === p[i]));
     if (exact) return exact.to;
+    if (lossy) {
+      // Compression noise around a solid colour is replaced by that colour.
+      const off = (a: { from: Rgb }): number => Math.hypot(...p.map((v, k) => v - a.from[k]!));
+      const nearest = anchors.reduce((a, b) => (off(b) < off(a) ? b : a));
+      if (off(nearest) < 24) return nearest.to;
+    }
     let best = Infinity;
     let shift = [0, 0, 0];
+    let clean: Rgb = p;
     for (let i = 0; i < anchors.length; i++) {
       for (let j = i + 1; j < anchors.length; j++) {
         const a = anchors[i]!;
@@ -356,12 +391,15 @@ export function recolourRaster(
         const penalty = a.from === background || b.from === background ? 0 : 6;
         if (off + penalty >= best) continue;
         best = off + penalty;
+        clean = [0, 1, 2].map((k) => (1 - t) * a.to[k]! + t * b.to[k]!) as unknown as Rgb;
         const fade = Math.max(0, 1 - off / 80);
         shift = [0, 1, 2].map(
           (k) => fade * ((1 - t) * (a.to[k]! - a.from[k]!) + t * (b.to[k]! - b.from[k]!)),
         );
       }
     }
+    // Compression noise is dropped by using the blend itself in place of the pixel.
+    if (lossy) return clean.map(Math.round) as unknown as Rgb;
     return p.map((v, k) => Math.min(255, Math.max(0, Math.round(v + shift[k]!)))) as unknown as Rgb;
   });
 }

@@ -58,6 +58,12 @@ const canvas = (w: number, h: number, paint: (x: number, y: number) => number[])
 };
 
 describe('extraction edge cases', () => {
+  it('recognises a JPEG that was saved again as a PNG', () => {
+    const { bitmap } = load('mpl-bars.jpg');
+    const r = extractRaster(bitmap, false);
+    expect(r.notes.join()).toMatch(/JPEG compression/);
+    expect(r.colours.filter((c) => !c.neutral)).toHaveLength(6);
+  });
   it('warns about a rendered heat map', () => {
     expect(extractRaster(load('mpl-heatmap.png').bitmap).notes.join()).toMatch(
       /continuous colour scale/,
