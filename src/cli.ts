@@ -130,10 +130,10 @@ function main(argv: string[]): number {
       extraction = extractSvg(doc);
     } else {
       const image = decodeImage(bytes);
-      ({ bitmap, lossy } = image);
-      extraction = extractRaster(bitmap, lossy);
+      bitmap = image.bitmap;
+      extraction = extractRaster(bitmap, image.lossy);
     }
-    ({ background, colours: found, notes } = extraction);
+    ({ background, colours: found, notes, lossy } = extraction);
   }
 
   const options: Options = {

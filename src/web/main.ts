@@ -114,7 +114,7 @@ async function open(file: Blob, name: string): Promise<void> {
       ? extractSvg(next.doc)
       : await run('extract', next.bitmap, next.lossy);
     if (mine !== version) return;
-    chart = next;
+    chart = { ...next, lossy: extraction.lossy };
     preview = shrink(next.bitmap, 1400);
     options = { ...options, background: extraction.background };
     notes = extraction.notes;

@@ -27,6 +27,8 @@ export interface Extraction {
   background: Rgb;
   colours: Found[];
   notes: string[];
+  /** True when the pixels carry JPEG noise, whatever the file type. */
+  lossy: boolean;
 }
 
 export const MAX_PIXELS = 16_000_000;
@@ -329,7 +331,7 @@ export function extractRaster(bitmap: Bitmap, fromJpeg = false): Extraction {
     const paint = lossy ? (c.sum.map((v) => Math.round(v / c.n)) as unknown as Rgb) : unpack(c.key);
     return { paint, alpha: 1, share: c.n / total, neutral: isNeutral(paint) };
   });
-  return { background, colours, notes };
+  return { background, colours, notes, lossy };
 }
 
 const mapPixels = (bitmap: Bitmap, f: (c: Rgb) => Rgb): Bitmap => {

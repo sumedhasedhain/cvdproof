@@ -567,6 +567,7 @@ export function extractSvg(doc: SvgDocument): Extraction {
       neutral: isNeutral(e.paint),
     })),
     notes,
+    lossy: false,
   };
 }
 

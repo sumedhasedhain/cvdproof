@@ -2,7 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PNG } from 'pngjs';
 import { afterAll, describe, expect, it } from 'vitest';
+import { decodeImage } from '../src/decode.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'cvdproof-'));
 afterAll(() => rmSync(dir, { recursive: true }));
@@ -29,6 +31,17 @@ describe('cvdproof command', () => {
     expect(run(chart(input), '--fix', path, '--require', 'cvd,contrast').code).toBe(0);
     const again = run(path, '--require', 'cvd,contrast');
     expect(again.out).toContain('pass  colour vision: 0 of');
+    expect(again.code).toBe(0);
+  });
+  it('repairs a JPEG that was saved again as a PNG', () => {
+    const { bitmap } = decodeImage(readFileSync(chart('mpl-bars.jpg')));
+    const png = new PNG({ width: bitmap.width, height: bitmap.height });
+    png.data = Buffer.from(bitmap.data);
+    const [noisy, fixed] = [join(dir, 'noisy.png'), join(dir, 'noisy-fixed.png')];
+    writeFileSync(noisy, PNG.sync.write(png));
+    expect(run(noisy, '--fix', fixed).code).toBe(0);
+    const again = run(fixed);
+    expect(again.out).toContain('0 of 15 pairs');
     expect(again.code).toBe(0);
   });
   it('locks, ignores, adds and overrides', () => {
