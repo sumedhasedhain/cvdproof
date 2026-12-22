@@ -55,6 +55,7 @@
         <section class="pairs" aria-labelledby="pairs-title">
           <h2 id="pairs-title">Pairs</h2>
           <p id="verdict" role="status"></p>
+          <ul id="doubts"></ul>
           <div class="scroll" tabindex="0" role="region" aria-label="Table of colour differences">
             <table id="matrix"></table>
           </div>
@@ -97,6 +98,15 @@
             />
             <button>Add</button>
           </form>
+          <form id="series-form" class="row">
+            <label for="series">Data colours</label>
+            <input id="series" type="number" min="1" max="24" aria-describedby="series-hint" />
+            <button>Confirm</button>
+          </form>
+          <p id="series-hint" class="hint">
+            Count the data colours in the chart yourself. A chart passes only when your number
+            matches the colours ticked.
+          </p>
           <form id="background-form" class="row">
             <label for="background">Background</label>
             <input id="background" type="text" autocomplete="off" spellcheck="false" />

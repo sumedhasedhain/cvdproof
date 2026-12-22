@@ -61,13 +61,11 @@ describe('extraction edge cases', () => {
   it('recognises a JPEG that was saved again as a PNG', () => {
     const { bitmap } = load('mpl-bars.jpg');
     const r = extractRaster(bitmap, false);
-    expect(r.notes.join()).toMatch(/JPEG compression/);
+    expect(JSON.stringify(r.doubts)).toMatch(/JPEG compression/);
     expect(r.colours.filter((c) => !c.neutral)).toHaveLength(6);
   });
   it('warns about a rendered heat map', () => {
-    expect(extractRaster(load('mpl-heatmap.png').bitmap).notes.join()).toMatch(
-      /continuous colour scale/,
-    );
+    expect(extractRaster(load('mpl-heatmap.png').bitmap).doubts[0]?.about).toBe('scale');
   });
   it('returns nothing for a blank image and for a single pixel', () => {
     expect(extractRaster(canvas(40, 40, () => [255, 255, 255, 255])).colours).toEqual([]);
@@ -88,7 +86,7 @@ describe('extraction edge cases', () => {
     const b = canvas(400, 40, (x) => [x % 256, 255 - (x % 256), (x * 7) % 256, 255]);
     const r = extractRaster(b);
     expect(r.colours.length).toBeLessThanOrEqual(24);
-    expect(r.notes.join()).toMatch(/continuous colour scale/);
+    expect(r.doubts.map((d) => d.about)).toContain('scale');
   });
   it('refuses oversized and truncated bitmaps', () => {
     expect(() => extractRaster({ width: 5000, height: 5000, data: new Uint8Array(4) })).toThrow(

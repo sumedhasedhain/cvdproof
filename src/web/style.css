@@ -107,6 +107,7 @@ header {
 button,
 .button,
 select,
+input[type='number'],
 input[type='text'] {
   min-height: 2.25rem;
   padding: 0.35rem 0.8rem;
@@ -258,10 +259,13 @@ section:not(.proof) {
 #outcome:empty,
 #matrix-key:empty,
 #notes:empty,
+#doubts:empty,
+#matrix:empty,
 #changes:empty {
   display: none;
 }
-#notes {
+#notes,
+#doubts {
   margin: 0;
   padding-left: 1.1rem;
   font-size: 0.9rem;
@@ -312,6 +316,7 @@ table {
 .inks .row label {
   width: 6rem;
 }
+.row input[type='number'],
 .row input[type='text'] {
   width: 8rem;
 }
@@ -442,4 +447,8 @@ pre {
   .switch {
     margin-left: 0;
   }
+}
+
+.ink {
+  white-space: nowrap;
 }

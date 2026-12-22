@@ -1,5 +1,6 @@
 import { contrast, toHex } from './color.ts';
 import { shown, type Ink, type Options, type Report } from './check.ts';
+import type { Verdict } from './verdict.ts';
 
 export const FORMATS = ['css', 'json', 'matplotlib', 'ggplot'] as const;
 export type Format = (typeof FORMATS)[number];
@@ -15,7 +16,12 @@ export const inkHex = (ink: Ink): string =>
 
 const round = (v: number): number => Math.round(v * 100) / 100;
 
-export function toJson(inks: readonly Ink[], report: Report, options: Options): string {
+export function toJson(
+  inks: readonly Ink[],
+  report: Report,
+  options: Options,
+  verdict: Verdict,
+): string {
   return (
     JSON.stringify(
       {
@@ -28,7 +34,8 @@ export function toJson(inks: readonly Ink[], report: Report, options: Options): 
           deltaL: options.greyThreshold,
         },
         required: options.require,
-        passed: report.passed,
+        outcome: verdict.outcome,
+        reasons: verdict.reasons,
         failures: report.failures,
         colours: inks.map((ink) => ({
           paint: toHex(ink.paint),

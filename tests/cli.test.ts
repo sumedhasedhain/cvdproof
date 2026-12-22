@@ -23,13 +23,17 @@ describe('cvdproof command', () => {
     expect(r.out).toContain('Not tested  #000000');
   });
   it.each([
-    ['mpl-lines.svg', 'out.svg'],
-    ['mpl-bars.png', 'out.png'],
-    ['mpl-bars.jpg', 'out-from-jpg.png'],
-  ])('repairs %s so that the written file passes', (input, output) => {
+    ['mpl-lines.svg', 'out.svg', '4'],
+    ['mpl-bars.png', 'out.png', '6'],
+    ['mpl-bars.jpg', 'out-from-jpg.png', '6'],
+  ])('repairs %s so that the written file passes', (input, output, series) => {
     const path = join(dir, output);
-    expect(run(chart(input), '--fix', path, '--require', 'cvd,contrast').code).toBe(0);
-    const again = run(path, '--require', 'cvd,contrast');
+    // Without the number of data colours the repair is written but nothing is certain.
+    expect(run(chart(input), '--fix', path, '--require', 'cvd,contrast').code).toBe(3);
+    expect(
+      run(chart(input), '--fix', path, '--require', 'cvd,contrast', '--series', series).code,
+    ).toBe(0);
+    const again = run(path, '--require', 'cvd,contrast', '--series', series);
     expect(again.out).toContain('pass  colour vision: 0 of');
     expect(again.code).toBe(0);
   });
@@ -39,14 +43,14 @@ describe('cvdproof command', () => {
     png.data = Buffer.from(bitmap.data);
     const [noisy, fixed] = [join(dir, 'noisy.png'), join(dir, 'noisy-fixed.png')];
     writeFileSync(noisy, PNG.sync.write(png));
-    expect(run(noisy, '--fix', fixed).code).toBe(0);
-    const again = run(fixed);
+    expect(run(noisy, '--fix', fixed, '--series', '6').code).toBe(0);
+    const again = run(fixed, '--series', '6');
     expect(again.out).toContain('0 of 15 pairs');
     expect(again.code).toBe(0);
   });
   it('locks, ignores, adds and overrides', () => {
     const r = run('--colors', '#2ca02c,#d62728', '--lock', '#2ca02c', '--format', 'json');
-    expect(JSON.parse(r.out)).toMatchObject({ passed: false, failures: { cvd: 1 } });
+    expect(JSON.parse(r.out)).toMatchObject({ outcome: 'fail', failures: { cvd: 1 } });
     const fixed = run('--colors', '#2ca02c,#d62728', '--lock', '#2ca02c', '--format', 'css');
     expect(fixed.code).toBe(0);
     expect(fixed.out).toContain('--chart-1: #2ca02c;');
@@ -92,13 +96,16 @@ describe('cvdproof command', () => {
       [['missing.png'], 'no such file'],
       [[text], 'not a PNG, JPEG or SVG'],
       [[blank], 'No data colours were found'],
-      [['--colors', 'red,blu'], '"blu" is not an opaque colour'],
+      [['--colors', 'red,blu'], '"blu" is not a colour'],
       [['--colors', 'red', '--severity', '2'], '--severity must be a number from 0 to 1'],
       [['--colors', 'red', '--require', 'x'], '--require takes a list'],
       [['--colors', 'red', '--lock', 'blue'], 'not one of the tested colours'],
       [['--colors', 'red', '--fix', 'x.svg', '--threshold', '5'], '--fix needs a chart file'],
       [[chart('mpl-bars.png'), '--fix', 'x.svg'], '--fix must name a .png file'],
       [['--colors', 'red', '--nonsense'], 'nonsense'],
+      [[chart('mpl-bars.png'), '--series', '0'], '--series must be a number from 1 to 24'],
+      [[chart('mpl-bars.png'), '--ignore', 'pink'], 'not one of the colours found'],
+      [[chart('mpl-heatmap.png'), '--fix', 'x.png'], 'continuous colour scale'],
     ] as [string[], string][]) {
       const r = run(...args);
       expect(r.err, args.join(' ')).toContain(message);

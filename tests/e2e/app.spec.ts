@@ -13,6 +13,10 @@ const start = async (page: Page): Promise<void> => {
   await page.goto('/');
   await ready(page);
 };
+const confirm = async (page: Page, n: number): Promise<void> => {
+  await page.getByLabel('Data colours').fill(String(n));
+  await page.getByRole('button', { name: 'Confirm' }).click();
+};
 const upload = async (page: Page, file: string | { name: string; text: string }): Promise<void> => {
   await page
     .locator('#file')
@@ -32,7 +36,13 @@ test('repairs the sample and saves an SVG that passes when reopened', async ({ p
   await expect(page.locator('#verdict')).toContainText('Fails. 3 pairs of 6 too close');
   await expect(page.locator('#save-chart')).toBeHidden();
   await page.getByRole('button', { name: 'Repair colours' }).click();
-  await expect(page.locator('#outcome')).toContainText('meets the required limits');
+  await expect(page.locator('#outcome')).toContainText('meet the required limits');
+  await expect(page.locator('#verdict')).toContainText('Not certain.');
+  await expect(page.locator('#doubts')).toContainText('has not been confirmed. 4 were tested');
+  await confirm(page, 5);
+  await expect(page.locator('#doubts')).toContainText('said to have 5 data colours, but 4');
+  await confirm(page, 4);
+  await expect(page.locator('#doubts li')).toHaveCount(0);
   await expect(page.locator('#verdict')).toContainText('Passes.');
   await expect(page.getByRole('radio', { name: 'Repaired' })).toBeChecked();
   await expect(page.locator('#stage')).toHaveAttribute('aria-label', /repaired, Normal view/);
@@ -41,6 +51,9 @@ test('repairs the sample and saves an SVG that passes when reopened', async ({ p
   expect(body.toString()).not.toContain('#2ca02c');
   await upload(page, { name, text: body.toString() });
   await expect(page.locator('#file-name')).toHaveText(name);
+  // A confirmation belongs to one file.
+  await expect(page.locator('#verdict')).toContainText('Not certain.');
+  await confirm(page, 4);
   await expect(page.locator('#verdict')).toContainText('Passes.');
 });
 
@@ -50,11 +63,12 @@ test('repairs an uploaded PNG and the saved PNG passes when reopened', async ({ 
   await expect(page.locator('#file-name')).toHaveText('mpl-bars.png');
   await expect(page.locator('#inks tr')).toHaveCount(7);
   await page.locator('#repair').click();
-  await expect(page.locator('#outcome')).toContainText('meets the required limits');
+  await expect(page.locator('#outcome')).toContainText('meet the required limits');
   const { name, body } = await saved(page, '#save-chart');
   await page.locator('#file').setInputFiles({ name, mimeType: 'image/png', buffer: body });
   await expect(page.locator('#file-name')).toHaveText('mpl-bars-repaired.png');
   await expect(page.locator('#inks tr')).toHaveCount(7);
+  await confirm(page, 6);
   await expect(page.locator('#verdict')).toContainText('Passes.');
 });
 
@@ -62,7 +76,7 @@ test('reads a JPEG and explains its limits', async ({ page }) => {
   await start(page);
   await upload(page, 'mpl-bars.jpg');
   await expect(page.locator('#inks tr')).toHaveCount(6);
-  await expect(page.locator('#notes')).toContainText('JPEG compression');
+  await expect(page.locator('#doubts')).toContainText('JPEG compression');
 });
 
 test('colours can be corrected by hand', async ({ page }) => {
@@ -106,6 +120,7 @@ test('a kept colour does not move, and impossible limits are reported', async ({
 
 test('limits and views change the verdict', async ({ page }) => {
   await start(page);
+  await confirm(page, 4);
   await page.getByLabel('Severity').fill('0');
   await expect(page.locator('#verdict')).toContainText('Passes.');
   await page.locator('#require-contrast').check();
@@ -125,7 +140,7 @@ test('exports every format', async ({ page }) => {
   await start(page);
   for (const [format, text, file] of [
     ['css', '--chart-1: #1f77b4;', 'palette.css'],
-    ['json', '"passed": false', 'palette.json'],
+    ['json', '"outcome": "fail"', 'palette.json'],
     ['matplotlib', 'palette = ["#1f77b4", "#ff7f0e"', 'palette.py'],
     ['ggplot', 'palette <- c("#1f77b4", "#ff7f0e"', 'palette.R'],
   ] as const) {
@@ -139,6 +154,47 @@ test('exports every format', async ({ page }) => {
   await page.locator('#copy').click();
   await expect(page.locator('#copied')).toHaveText('Copied.');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('palette <- c(');
+});
+
+test('a chart that may be read incompletely is not certain', async ({ page }) => {
+  await start(page);
+  await upload(page, 'style-tint-line.png');
+  await expect(page.locator('#file-name')).toHaveText('style-tint-line.png');
+  await expect(page.locator('#verdict')).toContainText('Not certain.');
+  await upload(page, {
+    name: 'one.svg',
+    text: '<svg viewBox="0 0 9 9"><circle fill="#0072b2" r="1"/></svg>',
+  });
+  await expect(page.locator('#file-name')).toHaveText('one.svg');
+  await expect(page.locator('#verdict')).toContainText('Not certain.');
+  // The message is one readable line, not one word a line.
+  const key = page.locator('#matrix-key');
+  await expect(key).toContainText('Two or more colours are needed');
+  expect((await key.boundingBox())!.height).toBeLessThan(50);
+});
+
+test('small files made to hang the page are refused', async ({ page }) => {
+  await start(page);
+  const chain = (ref: (i: number) => string): string =>
+    Array.from({ length: 9 }, (_, i) => ref(i)).join('');
+  const files = {
+    'patterns.svg': `<svg viewBox="0 0 9 9"><defs>${chain((i) => `<pattern id="p${i + 1}" width="1" height="1">${`<rect width="9" height="9" fill="url(#p${i})"/>`.repeat(10)}</pattern>`)}</defs><rect width="9" height="9" fill="url(#p9)"/></svg>`,
+    'uses.svg': `<svg viewBox="0 0 9 9"><g id="a0"><path d="M0 0"/></g>${chain((i) => `<g id="a${i + 1}">${`<use href="#a${i}"/>`.repeat(10)}</g>`)}</svg>`,
+  };
+  for (const [name, text] of Object.entries(files)) {
+    await upload(page, { name, text });
+    await expect(page.getByRole('alert')).toContainText(`${name}: The SVG reuses elements`);
+  }
+  await upload(page, {
+    name: 'selectors.svg',
+    text: `<svg viewBox="0 0 9 9"><style>x g g g g g g g rect{fill:red}</style>${'<g>'.repeat(190)}<rect width="1" height="1" fill="#0072b2"/>${'</g>'.repeat(190)}</svg>`,
+  });
+  await expect(page.locator('#file-name')).toHaveText('selectors.svg');
+  await upload(page, {
+    name: 'encoded.svg',
+    text: `<svg viewBox="0 0 9 9"><g id="a0"><path d="M0 0"/></g>${chain((i) => `<g id="a${i + 1}">${`<use href="#%61%3${i}"/>`.repeat(10)}</g>`)}</svg>`,
+  });
+  await expect(page.locator('#file-name')).toHaveText('encoded.svg');
 });
 
 test('bad files are explained and leave the open chart alone', async ({ page }) => {
@@ -247,7 +303,7 @@ for (const width of [1360, 390])
     };
     await scan();
     await page.locator('#repair').click();
-    await expect(page.locator('#outcome')).toContainText('meets');
+    await expect(page.locator('#outcome')).toContainText('meet the');
     await scan();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -261,7 +317,7 @@ test('works from the keyboard', async ({ page }) => {
   await expect(page.locator('#file')).toBeFocused();
   await page.locator('#repair').focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator('#outcome')).toContainText('meets');
+  await expect(page.locator('#outcome')).toContainText('meet the');
   await page.locator('#view-deutan').focus();
   await page.keyboard.press('Space');
   await expect(page.locator('#view-deutan')).toHaveAttribute('aria-pressed', 'true');

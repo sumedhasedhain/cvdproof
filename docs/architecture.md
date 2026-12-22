@@ -8,7 +8,10 @@ src/core/cvd.ts      simulation matrices
 src/core/check.ts    measures every colour and pair, applies the required limits
 src/core/repair.ts   palette search
 src/core/raster.ts   colour extraction and recolouring for bitmaps
-src/core/svg.ts      SVG parser, sanitiser, colour extraction, recolouring, writer
+src/core/svg.ts      SVG parser, sanitiser, limits, writer
+src/core/svg-style.ts SVG tree and style rule matching
+src/core/svg-read.ts colour extraction and recolouring for SVG
+src/core/verdict.ts  passes, fails or not certain, shared by the page and the command
 src/core/export.ts   CSS, JSON, matplotlib, ggplot2
 src/decode.ts        PNG and JPEG for Node (pngjs, jpeg-js)
 src/cli.ts           the command
@@ -76,32 +79,56 @@ is a linear blend with the original colour, a convention of DaltonLens and not o
 
 ## Finding colours in a bitmap
 
-1. The most common colour is the background.
-2. A pixel whose colour lies between two opposite neighbours is an anti-aliased edge and is skipped.
-3. Remaining colours are counted, and near-identical ones merged around the most common.
-4. A colour without solid area is folded into another when it lies on the line from the background to
-   that colour and mostly touches it, or when it is a rare mixture of larger ones.
-5. Colours without solid area whose largest connected mark is under 18 pixels are dropped. In the test
-   charts, coloured text fringes measured at most 15 pixels, and the thinnest series at least 21.
+1. The background is chosen among the colours that cover at least 8% of the picture: a neutral one that
+   the coloured pixels touch most. If another neutral touches them half as often, the choice is reported
+   as uncertain.
+2. A pixel is skipped when its colour is a mixture of colours within two pixels of it, because that is
+   what anti-aliasing produces.
+3. The remaining pixels are counted, and near-identical colours merged around the most common.
+4. A colour is kept if it fills an area, or if its pixels lie among shades of itself. The coloured
+   fringes of sub-pixel text lie among fringes of other hues, so they are dropped.
+5. A thin colour on the line from the background to a more common thin colour is a shade of it and is
+   dropped. Three or more thin shades with no full colour are replaced by the strongest one, marked as
+   an estimate.
+6. If over 40% of the pixels are not mixtures of the colours kept, the picture is reported as a
+   photograph or continuous scale.
 
 JPEG input, and PNGs that carry JPEG noise, use a wider merge radius and only flat areas. The test
-charts are rendered by matplotlib and by Chrome, with thin lines, tints of one hue, touching bars, a
-dark background, a grey panel, coloured labels and 1.5x scaling.
+charts come from matplotlib, seaborn, plotnine and Chrome: thin, dashed and dotted lines, crosses, tints
+of one hue, touching bars, translucent marks, dark and grey backgrounds, facets, coloured labels, 1.5x
+scaling and a picture shrunk after rendering.
+
+## Finding colours in an SVG
+
+Every painted shape counts, with one entry per colour and opacity. Only filled, upright rectangles that
+are really drawn can be the background; strokes, text and definitions cannot.
+
+## Verdict
+
+A chart that misses a required limit fails. Otherwise it passes only when no doubt is left: the user has
+stated the number of data colours, it equals the number tested, the background is clear or stated, and
+no colour is an estimate. Stating the number settles doubts about unread parts, because the user has
+then compared the list with the chart. A list given with `--colors` has nothing to misread.
 
 ## Repair
 
 Colours are placed one by one. Each keeps its value if it fits with those already placed; otherwise it
 takes the nearest fitting value from a lattice of 33³ sRGB colours. This runs for 40 orders, and the
 least total squared movement in OKLab wins. The winner is then walked back towards the original in
-single 8-bit steps. Translucent colours are tested as composited on the background. The random orders
+single 8-bit steps. A coloured series is never moved to a grey, which would read as an axis or label.
+The search stops after a fixed number of comparisons and uses the best palette so far. Translucent colours are tested as composited on the background. The random orders
 use a fixed seed, so a repair is repeatable.
 
 ## Untrusted files
 
 SVG text is parsed by a strict reader into a tree. Only listed elements, attributes, CSS properties and
 CSS functions are kept, references must be local (`#id`), and embedded images must be PNG or JPEG data.
-The output is written from the tree, never copied from the input. Entity definitions are refused, and
-size, depth and `<use>` expansion are limited. The page draws the result only through an `<img>`, where
+The output is written from the tree, never copied from the input. Entity definitions are refused.
+
+Work is limited as well as size, in the page and in the command: the number of style rules, the steps
+spent matching them, and the number of elements drawn once every reference is followed (`<use>`,
+patterns, masks, clips, markers and gradients). References with percent signs are dropped, because a
+browser decodes them. Bitmaps are limited in pixels, edge pixels and distinct colours. The page draws the result only through an `<img>`, where
 browsers run no scripts, and never inserts it into the document.
 
 The built page has a Content Security Policy with `connect-src 'none'`, so the browser itself refuses

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseColour, toHex } from '../src/core/color.ts';
-import { extractSvg, parseSvg, recolourSvg, serialise, SvgError } from '../src/core/svg.ts';
+import { extractSvg, recolourSvg } from '../src/core/svg-read.ts';
+import { parseSvg, serialise, SvgError } from '../src/core/svg.ts';
 
 const load = (name: string): string =>
   readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
@@ -18,7 +19,7 @@ describe('colours of a real SVG', () => {
     ['mpl-lines.svg', '#ffffff', '#1f77b4 #ff7f0e #2ca02c #d62728'],
     ['mpl-bars.svg', '#ffffff', '#1f77b4 #ff7f0e #2ca02c #d62728 #9467bd #8c564b'],
     ['mpl-scatter.svg', '#ebebeb', '#1f77b4 #ff7f0e #2ca02c'],
-    ['mpl-bands.svg', '#ffffff', '#1f77b4 #ff7f0e #2ca02c'],
+    ['mpl-bands.svg', '#ffffff', '#1f77b4 #ff7f0e #2ca02c #1f77b4@0.25 #ff7f0e@0.25 #2ca02c@0.25'],
   ])('%s', (name, background, expected) => {
     const doc = parseSvg(load(name));
     expect(toHex(extractSvg(doc).background)).toBe(background);
@@ -46,10 +47,10 @@ describe('paint rules', () => {
       '#ff0000@0.25',
     ]);
   });
-  it('uses the most opaque use of a paint, so a band follows its line', () => {
+  it('keeps a line and its translucent band apart', () => {
     expect(
       colours(svg('<path stroke="red" fill="none"/><path fill="red" fill-opacity=".2"/>')),
-    ).toEqual(['#ff0000']);
+    ).toEqual(['#ff0000', '#ff0000@0.2']);
   });
   it('reads gradients and currentColor, and ignores text, clips and hidden shapes', () => {
     const body = `<linearGradient id="g"><stop stop-color="#ff0000"/><stop style="stop-color:#0000ff"/></linearGradient>
@@ -66,7 +67,7 @@ describe('paint rules', () => {
     expect(bg(svg('<path d="M0 0L100 50L0 100z" fill="#102030"/>'))).toBe('#ffffff');
   });
   it('says when a colour could not be read', () => {
-    expect(extractSvg(parseSvg(svg('<rect fill="var(--x)"/>'))).notes.join()).toMatch(
+    expect(JSON.stringify(extractSvg(parseSvg(svg('<rect fill="var(--x)"/>'))).doubts)).toMatch(
       /does not read/,
     );
   });

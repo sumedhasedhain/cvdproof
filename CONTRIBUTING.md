@@ -8,5 +8,6 @@ Issues and pull requests are welcome.
 - A change to a formula or constant needs a source in `docs/architecture.md` and a test against
   published values. If it is a rule of thumb, say so.
 - The core has no runtime dependencies. Please keep it that way.
-- To rebuild the test charts, run `tests/fixtures/make_charts.py` (needs matplotlib) and
+- To rebuild the test charts, run `tests/fixtures/make_charts.py` (needs matplotlib),
+  `tests/fixtures/make_style_charts.py` (also needs seaborn, plotnine and pillow) and
   `node tests/fixtures/make_chrome_charts.mjs`. Test data must be synthetic.

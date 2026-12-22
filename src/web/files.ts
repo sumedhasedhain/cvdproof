@@ -1,5 +1,6 @@
 import { MAX_PIXELS, type Bitmap } from '../core/raster.ts';
-import { canvasSize, parseSvg, serialise, type SvgDocument } from '../core/svg.ts';
+import { canvasSize } from '../core/svg-read.ts';
+import { parseSvg, serialise, type SvgDocument } from '../core/svg.ts';
 
 export interface Chart {
   name: string;

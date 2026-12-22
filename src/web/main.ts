@@ -10,8 +10,10 @@ import {
 import { parseColour, sameRgb, toHex, type Rgb } from '../core/color.ts';
 import { simulator } from '../core/cvd.ts';
 import { inkHex, toJson, toSnippet, type Format } from '../core/export.ts';
-import { greyscale, type Bitmap } from '../core/raster.ts';
-import { extractSvg, recolourSvg, serialise } from '../core/svg.ts';
+import { greyscale, type Bitmap, type Extraction } from '../core/raster.ts';
+import { extractSvg, recolourSvg } from '../core/svg-read.ts';
+import { serialise } from '../core/svg.ts';
+import { judge, type Verdict } from '../core/verdict.ts';
 import { download, drawSvg, openChart, paint, shrink, type Chart } from './files.ts';
 import type { jobs, View } from './worker.ts';
 import lines from '../../tests/fixtures/mpl-lines.svg?raw';
@@ -75,6 +77,7 @@ interface Row extends Ink {
   test: boolean;
   lock: boolean;
   note: string;
+  estimated: boolean;
 }
 interface Repaired {
   inks: Ink[];
@@ -85,7 +88,10 @@ interface Repaired {
 let chart: Chart;
 let preview: Bitmap;
 let rows: Row[] = [];
-let notes: string[] = [];
+let extraction: Extraction;
+/** What the user has confirmed about this chart. */
+let series: number | undefined;
+let backgroundStated = false;
 let options: Options = { ...DEFAULTS };
 let view: View = 'normal';
 let side: 'original' | 'repaired' = 'original';
@@ -110,22 +116,24 @@ async function open(file: Blob, name: string): Promise<void> {
   busy('Reading the chart…');
   try {
     const next = await openChart(file, name);
-    const extraction = next.doc
-      ? extractSvg(next.doc)
-      : await run('extract', next.bitmap, next.lossy);
+    const read = next.doc ? extractSvg(next.doc) : await run('extract', next.bitmap, next.lossy);
     if (mine !== version) return;
-    chart = { ...next, lossy: extraction.lossy };
+    chart = { ...next, lossy: read.lossy };
     preview = shrink(next.bitmap, 1400);
-    options = { ...options, background: extraction.background };
-    notes = extraction.notes;
-    rows = extraction.colours.map((c) => ({
+    options = { ...options, background: read.background };
+    extraction = read;
+    series = undefined;
+    backgroundStated = false;
+    $<HTMLInputElement>('series').value = '';
+    rows = read.colours.map((c) => ({
       paint: c.paint,
       alpha: c.alpha,
       test: !c.neutral,
       lock: false,
-      note: c.neutral ? 'neutral' : '',
+      note: c.neutral ? 'neutral' : c.estimated ? 'estimate' : '',
+      estimated: c.estimated,
     }));
-    $<HTMLInputElement>('background').value = toHex(extraction.background);
+    $<HTMLInputElement>('background').value = toHex(read.background);
     busy('');
     update();
   } catch (e) {
@@ -159,7 +167,7 @@ function render(): void {
     if (input.value === 'repaired') input.disabled = !repaired;
   }
   $('file-name').textContent = chart.name;
-  refill($('notes'), ...notes.map((n) => h('li', {}, n)));
+  refill($('notes'), ...extraction.notes.map((n) => h('li', {}, n)));
   renderInks();
   renderMatrix(report);
   renderVerdict(report);
@@ -201,8 +209,8 @@ function renderInks(): void {
         h(
           'td',
           {},
-          swatch(measured.rgb),
-          h('code', {}, hex),
+          h('span', { className: 'ink' }, swatch(measured.rgb), h('code', {}, hex)),
+          ' ',
           row.note ? h('small', {}, row.note) : '',
         ),
         h(
@@ -232,12 +240,12 @@ function renderMatrix(report: Report): void {
   const table = $('matrix');
   $('matrix-key').textContent =
     inks.length < 2
-      ? ''
+      ? 'Two or more colours are needed to compare pairs.'
       : view === 'grey'
         ? `Each cell shows the two colours side by side in greyscale, and their difference in lightness. ✕ marks a difference below ${options.greyThreshold}.`
         : `Each cell shows the two colours side by side as seen with ${VIEWS[view].toLowerCase()} vision, and their CIEDE2000 difference. ✕ marks a difference below ${options.threshold}.`;
   if (inks.length < 2) {
-    refill(table, h('caption', {}, 'Two or more colours are needed to compare pairs.'));
+    refill(table);
     return;
   }
   const head = (ink: Ink, scope: 'row' | 'col'): HTMLElement =>
@@ -276,6 +284,12 @@ function renderMatrix(report: Report): void {
   );
 }
 
+const verdictOf = (report: Report): Verdict => {
+  // A repaired colour is still an estimate if the original was one.
+  const inks = tested().map((row, i) => ({ ...row, ...current()[i] }));
+  return judge(inks, report, options, extraction, { series, background: backgroundStated });
+};
+
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 function renderVerdict(report: Report): void {
@@ -305,11 +319,10 @@ function renderVerdict(report: Report): void {
     ? 'Tick at least one colour to test it.'
     : [say(true), optional && `Not required: ${optional}`].filter(Boolean).join(' ') ||
       'Every measured limit is met.';
-  refill(
-    $('verdict'),
-    h('strong', {}, inks.length ? (report.passed ? 'Passes. ' : 'Fails. ') : ''),
-    text,
-  );
+  const verdict = verdictOf(report);
+  const word = { pass: 'Passes. ', fail: 'Fails. ', uncertain: 'Not certain. ' }[verdict.outcome];
+  refill($('verdict'), h('strong', {}, inks.length ? word : ''), text);
+  refill($('doubts'), ...(inks.length ? verdict.reasons : []).map((r) => h('li', {}, r)));
 }
 
 function renderRepair(): void {
@@ -326,7 +339,7 @@ function renderRepair(): void {
   const after = repaired.inks;
   const moved = inks.filter((k, i) => !sameRgb(k.paint, after[i]!.paint)).length;
   $('outcome').textContent =
-    `${moved} of ${inks.length} colours changed. The repaired palette meets the required limits.`;
+    `${moved} of ${inks.length} colours changed. The repaired colours meet the required limits.`;
   refill(
     $('changes'),
     ...inks.map((k, i) => {
@@ -345,7 +358,9 @@ function renderRepair(): void {
 
 const exportText = (report = check(current(), options)): string => {
   const format = $<HTMLSelectElement>('format').value as Format;
-  return format === 'json' ? toJson(current(), report, options) : toSnippet(format, current());
+  return format === 'json'
+    ? toJson(current(), report, options, verdictOf(report))
+    : toSnippet(format, current());
 };
 function renderExport(report?: Report): void {
   $('snippet').textContent = current().length ? exportText(report) : 'No colours to export.';
@@ -395,9 +410,10 @@ async function drawViews(): Promise<void> {
 }
 
 function addColour(paintColour: Rgb, note: string): void {
-  const known = rows.find((r) => sameRgb(r.paint, paintColour));
-  if (known) known.test = true;
-  else rows.push({ paint: paintColour, alpha: 1, test: true, lock: false, note });
+  const known = rows.find((r) => r.alpha === 1 && sameRgb(r.paint, paintColour));
+  // A colour named by hand is exact, even if it was an estimate before.
+  if (known) Object.assign(known, { test: true, estimated: false });
+  else rows.push({ paint: paintColour, alpha: 1, test: true, lock: false, note, estimated: false });
   showError('');
   if (tested().length > MAX_TESTED) {
     (known ?? rows.at(-1)!).test = false;
@@ -435,12 +451,22 @@ $('add').onsubmit = (e) => {
   $<HTMLInputElement>('add-colour').value = '';
   addColour(c, 'typed');
 };
+$('series-form').onsubmit = (e) => {
+  e.preventDefault();
+  const n = Number($<HTMLInputElement>('series').value);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_TESTED)
+    return showError(`Type how many data colours the chart has, from 1 to ${MAX_TESTED}.`);
+  showError('');
+  series = n;
+  render();
+};
 $('background-form').onsubmit = (e) => {
   e.preventDefault();
   const c = readColour('background');
   if (!c) return;
   showError('');
   options = { ...options, background: c };
+  backgroundStated = true;
   update();
 };
 
@@ -542,7 +568,11 @@ $('repair').onclick = async () => {
         'No palette was found that meets these limits. Use fewer colours, release a kept colour, lower a limit, or add labels, markers or dashes to the chart.';
       return;
     }
-    const changes = result.inks.map((k, i) => ({ from: inks[i]!.paint, to: k.paint }));
+    const changes = result.inks.map((k, i) => ({
+      from: inks[i]!.paint,
+      to: k.paint,
+      alpha: k.alpha,
+    }));
     const bitmap = chart.doc
       ? await drawSvg(recolourSvg(chart.doc, changes))
       : await run('recolour', chart.bitmap, options.background, changes, chart.lossy);
@@ -560,7 +590,11 @@ const stem = (): string => chart.name.replace(/\.[^.]+$/, '');
 $('save-chart').onclick = () => {
   if (!repaired) return;
   if (chart.doc) {
-    const changes = repaired.inks.map((k, i) => ({ from: tested()[i]!.paint, to: k.paint }));
+    const changes = repaired.inks.map((k, i) => ({
+      from: tested()[i]!.paint,
+      to: k.paint,
+      alpha: k.alpha,
+    }));
     const text = serialise(recolourSvg(chart.doc, changes));
     download(new Blob([text], { type: 'image/svg+xml' }), `${stem()}-repaired.svg`);
   } else {

@@ -6,7 +6,8 @@ Tests the colours in a real chart for colour-blind readers, and repairs the pair
 
 A simulator shows you a filtered picture and leaves the judgement to your eye. cvdproof reads the
 colours out of a finished PNG, JPEG or SVG chart, measures every pair under protan, deutan and tritan
-vision, names the pairs that are too close, and proposes a small change that separates them.
+vision, names the pairs that are too close, and proposes a small change that separates them. When it cannot be
+sure that it read the whole chart, it says so and does not pass it.
 
 It is for researchers, analysts and designers whose journal or client asks for accessible figures.
 
@@ -39,7 +40,9 @@ node dist/cli/cli.js tests/fixtures/mpl-lines.svg
    greyscale.
 4. Choose which limits are required, and press **Repair colours**. Tick **Keep as is** for a colour
    that must not move, such as a brand colour.
-5. Save the repaired chart (SVG from SVG, PNG from PNG or JPEG), or export the palette as CSS
+5. Count the data colours in the chart yourself and confirm the number. Until it matches, the verdict
+   is **Not certain** and never **Passes**.
+6. Save the repaired chart (SVG from SVG, PNG from PNG or JPEG), or export the palette as CSS
    variables, a JSON report, or matplotlib or ggplot2 code.
 
 ![The repaired chart in the protan view, with the pair table and the change list](docs/screenshots/3-repaired.png)
@@ -53,7 +56,7 @@ More: [protan view before repair](docs/screenshots/2-protan-view.png),
 $ node dist/cli/cli.js tests/fixtures/mpl-lines.svg
 Background  #ffffff
 Colours     #1f77b4 #ff7f0e #2ca02c #d62728
-Not tested  #000000 #b0b0b0 #cccccc (neutral; test with --include-neutrals)
+Not tested  #000000 #b0b0b04d #ffffffcc #cccccccc (neutral; test with --include-neutrals)
 
 FAIL  colour vision: 3 of 6 pairs closer than 10 (CIEDE2000, severity 1)
       #ff7f0e #2ca02c  normal 55.2  protan 1.4*  deutan 14.5  tritan 51.3
@@ -61,27 +64,43 @@ FAIL  colour vision: 3 of 6 pairs closer than 10 (CIEDE2000, severity 1)
       #1f77b4 #2ca02c  normal 52.6  protan 51.6  deutan 50.5  tritan 9.5*
 ```
 
-(One note line is left out here. The full output is in [docs/evidence/cli.txt](docs/evidence/cli.txt).)
+(The full output is in [docs/evidence/cli.txt](docs/evidence/cli.txt).)
 
-The exit status is 0 when the chart passes or was repaired, 1 when it fails, and 2 when the command
-could not run, so it can gate a build.
+To gate a build, state how many data colours the chart has:
 
-| Option                                                    | Effect                                                   |
-| --------------------------------------------------------- | -------------------------------------------------------- |
-| `--colors "#1f77b4,#ff7f0e"`                              | Test a list of colours without a file                    |
-| `--require cvd,contrast,grey`                             | Which checks must pass (default `cvd`)                   |
-| `--severity`, `--threshold`                               | Simulated severity (1) and smallest pair difference (10) |
-| `--min-contrast`, `--grey-threshold`                      | Smallest contrast (3) and lightness difference (8)       |
-| `--add`, `--ignore`, `--include-neutrals`, `--background` | Correct what was found                                   |
-| `--fix out.svg`, `--lock "#1f77b4"`                       | Write a repaired chart, keeping some colours             |
-| `--format json`                                           | Machine-readable report                                  |
-| `--format css`, `matplotlib`, `ggplot`                    | The palette as code, repaired first if it fails          |
+```sh
+node dist/cli/cli.js chart.svg --series 4
+```
+
+| Exit status | Meaning                                                                            |
+| ----------- | ---------------------------------------------------------------------------------- |
+| 0           | The chart passes, or was repaired and now passes                                   |
+| 1           | It fails                                                                           |
+| 2           | The command could not run                                                          |
+| 3           | Not certain: no failure was found, but the chart may not have been read completely |
+
+No reader can prove that it missed nothing, so a chart file without `--series` never exits with 0. The
+command lists the colours it tested and the reasons for any doubt.
+
+| Option                                    | Effect                                                   |
+| ----------------------------------------- | -------------------------------------------------------- |
+| `--colors "#1f77b4,#ff7f0e"`              | Test a list of colours without a file                    |
+| `--series 4`                              | State the number of data colours; needed for a pass      |
+| `--background "#ffffff"`                  | State the background when it is not certain              |
+| `--require cvd,contrast,grey`             | Which checks must pass (default `cvd`)                   |
+| `--severity`, `--threshold`               | Simulated severity (1) and smallest pair difference (10) |
+| `--min-contrast`, `--grey-threshold`      | Smallest contrast (3) and lightness difference (8)       |
+| `--add`, `--ignore`, `--include-neutrals` | Correct what was found                                   |
+| `--fix out.svg`, `--lock "#1f77b4"`       | Write a repaired chart, keeping some colours             |
+| `--format json`                           | Machine-readable report                                  |
+| `--format css`, `matplotlib`, `ggplot`    | The palette as code, repaired first if it fails          |
 
 ## How it works
 
 - **Finding colours.** An SVG states its colours, so they are read exactly, including style sheets,
-  inheritance and opacity. In a PNG, pixels that are blends of their neighbours are skipped as
-  anti-aliased edges, near-identical colours are merged, and text fringes are dropped.
+  inheritance and opacity; one colour at two opacities is two colours. In a PNG, pixels that are blends of their neighbours are skipped as
+  anti-aliased edges, near-identical colours are merged, and text fringes are dropped. Dashed, dotted
+  and thin marks are read too; if they never show their full colour, the colour is an estimate.
 - **Simulating.** Protan and deutan use the matrices of Machado, Oliveira and Fernandes (2009). That
   paper declines to model tritanopia, so tritan uses Brettel, Viénot and Mollon (1997).
 - **Measuring.** CIEDE2000, checked against all 34 reference pairs of Sharma, Wu and Dalal (2005).
@@ -108,11 +127,23 @@ Sources and details are in [docs/architecture.md](docs/architecture.md).
 - The check runs at the one severity you choose. A pair that is fine at severity 1 is not guaranteed
   at every milder severity.
 - Two series closer than about one just noticeable difference in a PNG are read as one colour.
-- JPEG blurs thin lines, so only solid areas are read. Prefer the SVG or PNG.
+- JPEG and resized pictures blur thin lines, so only solid areas are read, and such a file says so.
+  Prefer the SVG or PNG.
+- In a PNG, lines about one pixel wide may be read a few levels too light or too dark, and shades of one
+  thin line can be listed as separate colours. Untick or `--ignore` them.
+- Where translucent marks overlap, more colours appear. They are not measured in an SVG.
+- `@media` blocks, `var()`, attribute selectors and positions such as `:nth-child` in an SVG's style
+  sheet are not read. A gradient is read by its end colours. The result is then not certain.
 - Continuous colour scales and photographs are recognised and flagged, not checked.
-- The largest rectangle covering half an SVG is taken as its background. A treemap with one huge tile
-  needs the background set by hand.
-- The repair is a search, not a proof: a smaller change may exist. More than about 16 colours is slow.
+- The background of an SVG is a filled rectangle that covers the page, or else plain grey, black or white
+  panels that cover at least 40% of it together. In a PNG it is the large plain colour that the data
+  touch most. A chart in which data could be mistaken for it, such as a treemap with one huge tile, is
+  reported as not certain until you state the background.
+- A result close to a limit depends on the model. For #1f77b4 and #2ca02c the tritan difference is 9.5
+  here, just under the default of 10, and other published variants of the simulation give values from
+  9.5 to 10.2.
+- The repair is a search, not a proof: a smaller change may exist. At most 24 colours are tested, and more
+  than about 16 is slow.
 
 ## Other tools
 

@@ -1,4 +1,13 @@
-import { contrast, deltaE2000, distance, over, toOklab, type Lab, type Rgb } from './color.ts';
+import {
+  contrast,
+  deltaE2000,
+  distance,
+  isNeutral,
+  over,
+  toOklab,
+  type Lab,
+  type Rgb,
+} from './color.ts';
 import { check, visionLabs, type Ink, type Options } from './check.ts';
 
 export interface RepairResult {
@@ -16,10 +25,14 @@ interface Candidate {
   ok: Lab;
   labs: Lab[];
   contrast: number;
+  /** A coloured series must not turn grey, or it would read as an axis or a label. */
+  grey: boolean;
 }
 
 const LEVELS = Array.from({ length: 33 }, (_, i) => Math.min(255, i * 8));
 const ORDERS = 40;
+/** Pair comparisons before the search settles for the best palette so far. */
+const MAX_COMPARISONS = 12_000_000;
 
 /** Small deterministic generator (mulberry32), so the same input always gives the same repair. */
 function random(seed: number): () => number {
@@ -60,15 +73,20 @@ export function repair(
       ok: toOklab(rgb),
       labs: simulate(rgb),
       contrast: contrast(rgb, options.background),
+      grey: isNeutral(rgb) || isNeutral(paint),
     };
   };
   const contrastOk = (c: Candidate): boolean => !needContrast || c.contrast >= options.minContrast;
+  let comparisons = 0;
   const apart = (p: Candidate, q: Candidate): boolean => {
+    comparisons++;
     if (needGrey && Math.abs(p.labs[0]![0] - q.labs[0]![0]) < options.greyThreshold) return false;
     return !needCvd || p.labs.every((lab, i) => deltaE2000(lab, q.labs[i]!) >= options.threshold);
   };
   const fits = (c: Candidate, others: readonly (Candidate | undefined)[], self: number): boolean =>
-    contrastOk(c) && others.every((o, i) => i === self || !o || apart(c, o));
+    contrastOk(c) &&
+    (original[self]!.grey || !c.grey) &&
+    others.every((o, i) => i === self || !o || apart(c, o));
 
   const original = inks.map((ink) => make(ink.paint, ink.alpha));
   const lattices = new Map<number, Candidate[]>();
@@ -120,6 +138,7 @@ export function repair(
 
   let best: Candidate[] | undefined;
   for (const order of orders) {
+    if (comparisons > MAX_COMPARISONS) break;
     const placed = [...fixed];
     if (!order.every((i) => (placed[i] = place(i, placed)))) continue;
     const palette = placed as Candidate[];

@@ -3,19 +3,29 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname } from 'node:path';
 import { parseArgs } from 'node:util';
 import { PNG } from 'pngjs';
-import { check, DEFAULTS, RULES, VISIONS, type Options, type Rule } from './core/check.ts';
+import {
+  check,
+  DEFAULTS,
+  RULES,
+  VISIONS,
+  type Ink,
+  type Options,
+  type Rule,
+} from './core/check.ts';
 import { parseColour, toHex, type Rgb } from './core/color.ts';
 import { FORMATS, inkHex, toJson, toSnippet, type Format } from './core/export.ts';
-import { extractRaster, recolourRaster, type Bitmap, type Found } from './core/raster.ts';
-import { repair } from './core/repair.ts';
 import {
-  extractSvg,
-  MAX_SVG_CHARS,
-  parseSvg,
-  recolourSvg,
-  serialise,
-  type SvgDocument,
-} from './core/svg.ts';
+  extractRaster,
+  MAX_COLOURS,
+  recolourRaster,
+  type Bitmap,
+  type Extraction,
+  type Found,
+} from './core/raster.ts';
+import { repair } from './core/repair.ts';
+import { extractSvg, recolourSvg, type Change } from './core/svg-read.ts';
+import { MAX_SVG_CHARS, parseSvg, serialise, type SvgDocument } from './core/svg.ts';
+import { judge } from './core/verdict.ts';
 import { decodeImage } from './decode.ts';
 
 const HELP = `cvdproof: test the colours in a chart for colour-blind readers
@@ -29,7 +39,8 @@ What to test
   --add <list>             Also test these colours
   --ignore <list>          Do not test these colours
   --include-neutrals       Also test greys, black and white found in the file
-  --background <colour>    Override the detected background
+  --background <colour>    State the background
+  --series <n>             State how many data colours the chart has
 
 What must pass
   --require <list>         cvd, contrast, grey (default: cvd)
@@ -44,11 +55,25 @@ Repair and output
   --format <name>          text, ${FORMATS.join(', ')} (default: text)
   --help, --version
 
-Exit status: 0 the chart passes (or was repaired), 1 it fails, 2 the command could not run.
+Exit status
+  0  the chart passes, or was repaired and now passes
+  1  it fails
+  2  the command could not run
+  3  not certain: no failure was found, but the chart may not have been read completely
+
+A file passes only when --series is given and matches the number of colours tested, because no
+reader can prove that it missed nothing. The colours tested are always listed: check them.
 Thresholds are heuristics and simulation is an approximation: a pass is not proof.
 `;
 
 class UsageError extends Error {}
+
+/** An opaque or translucent colour, as printed by this command: #1f77b4 or #1f77b480. */
+const anyColour = (text: string): Ink => {
+  const c = parseColour(text);
+  if (!c || c.alpha === 0) throw new UsageError(`"${text}" is not a colour. Example: #1f77b4`);
+  return { paint: c.rgb, alpha: Math.round(c.alpha * 100) / 100 };
+};
 
 const colour = (text: string): Rgb => {
   const c = parseColour(text);
@@ -57,8 +82,15 @@ const colour = (text: string): Rgb => {
   return c.rgb;
 };
 /** Splits on commas that are not inside rgb(...). */
-const colourList = (text: string | undefined): Rgb[] =>
-  text === undefined ? [] : text.split(/,(?![^(]*\))/).map(colour);
+const colourList = (text: string | undefined): Ink[] =>
+  text === undefined ? [] : text.split(/,(?![^(]*\))/).map(anyColour);
+/** Finds the entries a user means: the exact colour if it is there, else every opacity of it. */
+function select(wanted: Ink, all: readonly Ink[]): readonly Ink[] {
+  const exact = all.filter((k) => inkHex(k) === inkHex(wanted));
+  return exact.length || wanted.alpha < 1
+    ? exact
+    : all.filter((k) => toHex(k.paint) === toHex(wanted.paint));
+}
 
 function numberIn(
   text: string | undefined,
@@ -84,6 +116,7 @@ function main(argv: string[]): number {
       ignore: { type: 'string' },
       'include-neutrals': { type: 'boolean' },
       background: { type: 'string' },
+      series: { type: 'string' },
       require: { type: 'string', default: 'cvd' },
       severity: { type: 'string' },
       threshold: { type: 'string' },
@@ -120,10 +153,10 @@ function main(argv: string[]): number {
   let background: Rgb = DEFAULTS.background;
   let found: Found[] = [];
   let notes: string[] = [];
+  let extraction: Extraction | undefined;
   if (file !== undefined) {
     if (statSync(file).size > 50_000_000) throw new Error('The file is larger than 50 MB.');
     const bytes = readFileSync(file);
-    let extraction;
     if (extname(file).toLowerCase() === '.svg') {
       if (bytes.length > MAX_SVG_CHARS * 4) throw new Error('The SVG is larger than 10 MB.');
       doc = parseSvg(bytes.toString('utf8'));
@@ -151,28 +184,44 @@ function main(argv: string[]): number {
     require: required as Rule[],
   };
 
-  const ignored = new Set(colourList(values.ignore).map(toHex));
-  const inks = found
-    .filter((c) => (values['include-neutrals'] || !c.neutral) && !ignored.has(toHex(c.paint)))
-    .map(({ paint, alpha }) => ({ paint, alpha }));
-  for (const paint of [...colourList(values.colors), ...colourList(values.add)]) {
+  const series =
+    values.series === undefined ? undefined : numberIn(values.series, 'series', 1, MAX_COLOURS, 1);
+
+  const candidates = found.filter((c) => values['include-neutrals'] || !c.neutral);
+  const ignored = colourList(values.ignore).flatMap((k) => {
+    const hits = select(k, candidates);
+    if (!hits.length)
+      throw new UsageError(`--ignore ${inkHex(k)} is not one of the colours found.`);
+    return hits;
+  });
+  const inks: (Ink & Partial<Found>)[] = candidates.filter((c) => !ignored.includes(c));
+  for (const k of [...colourList(values.colors), ...colourList(values.add)]) {
+    const same = inks.findIndex((i) => inkHex(i) === inkHex(k));
     // The same colour listed twice by hand is two series in one colour, which is a collision.
-    if (file === undefined || !inks.some((k) => toHex(k.paint) === toHex(paint)))
-      inks.push({ paint, alpha: 1 });
+    if (file === undefined || same < 0) inks.push(k);
+    else inks[same] = k; // named by the user, so no longer an estimate
   }
-  if (inks.length > 40) throw new UsageError('At most 40 colours can be tested at once.');
+  if (inks.length > MAX_COLOURS)
+    throw new UsageError(`At most ${MAX_COLOURS} colours can be tested at once.`);
+  const scale = extraction?.doubts.find((d) => d.about === 'scale');
   if (inks.length === 0)
-    throw new Error('No data colours were found. Name them with --add, or use --include-neutrals.');
-  const locked = new Set(colourList(values.lock).map(toHex));
-  for (const hex of locked)
-    if (!inks.some((k) => toHex(k.paint) === hex))
-      throw new UsageError(`--lock ${hex} is not one of the tested colours.`);
+    throw new Error(
+      scale?.text ??
+        ['No data colours were found. Name them with --add, or use --include-neutrals.']
+          .concat((extraction?.doubts ?? []).map((d) => d.text))
+          .join(' '),
+    );
+  const locked = new Set<Ink>();
+  for (const k of colourList(values.lock)) {
+    const hits = select(k, inks);
+    if (!hits.length) throw new UsageError(`--lock ${inkHex(k)} is not one of the tested colours.`);
+    hits.forEach((i) => locked.add(i));
+  }
+  const stated = { series, background: values.background !== undefined };
 
   const report = check(inks, options);
   const lines: string[] = [];
-  const skipped = found
-    .filter((c) => c.neutral && !values['include-neutrals'])
-    .map((c) => toHex(c.paint));
+  const skipped = found.filter((c) => c.neutral && !values['include-neutrals']).map(inkHex);
   lines.push(`Background  ${toHex(options.background)}`);
   lines.push(`Colours     ${inks.map(inkHex).join(' ')}`);
   if (skipped.length)
@@ -204,44 +253,60 @@ function main(argv: string[]): number {
     `${mark('grey', report.failures.grey)}  greyscale print: ${report.failures.grey} of ${report.pairs.length} pairs closer than ${options.greyThreshold} in lightness`,
   );
 
+  let repaired = false;
   let out = inks;
   let final = report;
-  let code = report.passed ? 0 : 1;
   const wantsPalette = values.format !== 'text' && values.format !== 'json';
   if (values.fix !== undefined || wantsPalette) {
+    if (scale && values.fix !== undefined) throw new Error(scale.text);
     const result = repair(
       inks,
       options,
-      inks.map((k) => locked.has(toHex(k.paint))),
+      inks.map((k) => locked.has(k)),
     );
     if (!result.ok) {
       process.stderr.write(
         'cvdproof: no palette was found that meets these limits. Use fewer colours, unlock some, lower --threshold, or add labels, markers or dashes.\n',
       );
-      code = 1;
     } else {
-      out = result.inks;
+      // An estimated colour stays an estimate after it has been moved.
+      out = result.inks.map((k, i) => ({ ...inks[i], ...k }));
       final = check(out, options);
-      code = 0;
+      repaired = true;
       lines.push('', `Repair      ${result.changed} of ${inks.length} colours changed`);
       out.forEach((k, i) => {
         if (inkHex(k) !== inkHex(inks[i]!)) lines.push(`      ${inkHex(inks[i]!)} -> ${inkHex(k)}`);
       });
       if (values.fix !== undefined) {
-        const changes = out.map((k, i) => ({ from: inks[i]!.paint, to: k.paint }));
+        const changes = out.map((k, i) => ({
+          from: inks[i]!.paint,
+          to: k.paint,
+          alpha: k.alpha,
+        }));
         writeFixed(values.fix, changes);
         lines.push(`Wrote       ${values.fix}`);
       }
     }
   }
 
-  if (values.format === 'text') process.stdout.write(lines.join('\n') + '\n');
-  else if (values.format === 'json') process.stdout.write(toJson(out, final, options));
-  else if (code === 0)
-    process.stdout.write(toSnippet(values.format as Exclude<Format, 'json'>, out));
-  return code;
+  const verdict = judge(out, final, options, extraction, stated);
+  lines.push('');
+  if (verdict.outcome === 'uncertain') lines.push('Not certain');
+  else lines.push(verdict.outcome === 'pass' ? 'Passes' : 'Fails');
+  for (const reason of verdict.reasons) lines.push(`      ${reason}`);
+  if (verdict.outcome === 'uncertain' && series === undefined)
+    lines.push(
+      `      If the chart has exactly the colours listed above, add: --series ${inks.length}`,
+    );
+  if (verdict.outcome === 'uncertain' && values.format !== 'text')
+    process.stderr.write(`cvdproof: not certain. ${verdict.reasons.join(' ')}\n`);
 
-  function writeFixed(path: string, changes: { from: Rgb; to: Rgb }[]): void {
+  if (values.format === 'text') process.stdout.write(lines.join('\n') + '\n');
+  else if (values.format === 'json') process.stdout.write(toJson(out, final, options, verdict));
+  else if (repaired) process.stdout.write(toSnippet(values.format as Exclude<Format, 'json'>, out));
+  return { pass: 0, fail: 1, uncertain: 3 }[verdict.outcome];
+
+  function writeFixed(path: string, changes: Change[]): void {
     const kind = extname(path).toLowerCase();
     if (doc && kind === '.svg') writeFileSync(path, serialise(recolourSvg(doc, changes)));
     else if (bitmap && kind === '.png') {
