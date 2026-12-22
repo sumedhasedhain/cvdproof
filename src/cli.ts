@@ -1,0 +1,267 @@
+#!/usr/bin/env node
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { extname } from 'node:path';
+import { parseArgs } from 'node:util';
+import { PNG } from 'pngjs';
+import { check, DEFAULTS, RULES, VISIONS, type Options, type Rule } from './core/check.ts';
+import { parseColour, toHex, type Rgb } from './core/color.ts';
+import { FORMATS, inkHex, toJson, toSnippet, type Format } from './core/export.ts';
+import { extractRaster, recolourRaster, type Bitmap, type Found } from './core/raster.ts';
+import { repair } from './core/repair.ts';
+import {
+  extractSvg,
+  MAX_SVG_CHARS,
+  parseSvg,
+  recolourSvg,
+  serialise,
+  type SvgDocument,
+} from './core/svg.ts';
+import { decodeImage } from './decode.ts';
+
+const HELP = `cvdproof: test the colours in a chart for colour-blind readers
+
+Usage
+  cvdproof <chart.svg|chart.png|chart.jpg> [options]
+  cvdproof --colors "#1f77b4,#ff7f0e,#2ca02c" [options]
+
+What to test
+  --colors <list>          Use these colours instead of reading a file
+  --add <list>             Also test these colours
+  --ignore <list>          Do not test these colours
+  --include-neutrals       Also test greys, black and white found in the file
+  --background <colour>    Override the detected background
+
+What must pass
+  --require <list>         cvd, contrast, grey (default: cvd)
+  --severity <0-1>         Severity of the simulated deficiency (default: ${DEFAULTS.severity})
+  --threshold <n>          Smallest CIEDE2000 difference in a pair (default: ${DEFAULTS.threshold})
+  --min-contrast <n>       Smallest contrast with the background (default: ${DEFAULTS.minContrast})
+  --grey-threshold <n>     Smallest lightness difference in a pair (default: ${DEFAULTS.greyThreshold})
+
+Repair and output
+  --fix <file>             Write a repaired chart (.svg from SVG, .png from PNG or JPEG)
+  --lock <list>            Colours the repair must not change
+  --format <name>          text, ${FORMATS.join(', ')} (default: text)
+  --help, --version
+
+Exit status: 0 the chart passes (or was repaired), 1 it fails, 2 the command could not run.
+Thresholds are heuristics and simulation is an approximation: a pass is not proof.
+`;
+
+class UsageError extends Error {}
+
+const colour = (text: string): Rgb => {
+  const c = parseColour(text);
+  if (!c || c.alpha < 1)
+    throw new UsageError(`"${text}" is not an opaque colour. Example: #1f77b4`);
+  return c.rgb;
+};
+/** Splits on commas that are not inside rgb(...). */
+const colourList = (text: string | undefined): Rgb[] =>
+  text === undefined ? [] : text.split(/,(?![^(]*\))/).map(colour);
+
+function numberIn(
+  text: string | undefined,
+  name: string,
+  low: number,
+  high: number,
+  fallback: number,
+): number {
+  if (text === undefined) return fallback;
+  const n = Number(text);
+  if (text.trim() === '' || !(n >= low && n <= high))
+    throw new UsageError(`--${name} must be a number from ${low} to ${high}.`);
+  return n;
+}
+
+function main(argv: string[]): number {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      colors: { type: 'string' },
+      add: { type: 'string' },
+      ignore: { type: 'string' },
+      'include-neutrals': { type: 'boolean' },
+      background: { type: 'string' },
+      require: { type: 'string', default: 'cvd' },
+      severity: { type: 'string' },
+      threshold: { type: 'string' },
+      'min-contrast': { type: 'string' },
+      'grey-threshold': { type: 'string' },
+      fix: { type: 'string' },
+      lock: { type: 'string' },
+      format: { type: 'string', default: 'text' },
+      help: { type: 'boolean' },
+      version: { type: 'boolean' },
+    },
+  });
+  if (values.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
+  if (values.version) {
+    process.stdout.write('0.1.0\n');
+    return 0;
+  }
+  const file = positionals[0];
+  if (positionals.length > 1) throw new UsageError('Give one file at a time.');
+  if ((file === undefined) === (values.colors === undefined))
+    throw new UsageError('Give either a chart file or --colors. See --help.');
+  if (values.format !== 'text' && !FORMATS.includes(values.format as Format))
+    throw new UsageError(`--format must be text, ${FORMATS.join(', ')}.`);
+  const required = values.require.split(',').map((r) => r.trim());
+  if (!required.every((r) => RULES.includes(r as Rule)))
+    throw new UsageError(`--require takes a list of: ${RULES.join(', ')}.`);
+
+  let doc: SvgDocument | undefined;
+  let bitmap: Bitmap | undefined;
+  let background: Rgb = DEFAULTS.background;
+  let found: Found[] = [];
+  let notes: string[] = [];
+  if (file !== undefined) {
+    if (statSync(file).size > 50_000_000) throw new Error('The file is larger than 50 MB.');
+    const bytes = readFileSync(file);
+    let extraction;
+    if (extname(file).toLowerCase() === '.svg') {
+      if (bytes.length > MAX_SVG_CHARS * 4) throw new Error('The SVG is larger than 10 MB.');
+      doc = parseSvg(bytes.toString('utf8'));
+      extraction = extractSvg(doc);
+    } else {
+      const image = decodeImage(bytes);
+      bitmap = image.bitmap;
+      extraction = extractRaster(bitmap, image.lossy);
+    }
+    ({ background, colours: found, notes } = extraction);
+  }
+
+  const options: Options = {
+    background: values.background === undefined ? background : colour(values.background),
+    severity: numberIn(values.severity, 'severity', 0, 1, DEFAULTS.severity),
+    threshold: numberIn(values.threshold, 'threshold', 0, 100, DEFAULTS.threshold),
+    minContrast: numberIn(values['min-contrast'], 'min-contrast', 1, 21, DEFAULTS.minContrast),
+    greyThreshold: numberIn(
+      values['grey-threshold'],
+      'grey-threshold',
+      0,
+      100,
+      DEFAULTS.greyThreshold,
+    ),
+    require: required as Rule[],
+  };
+
+  const ignored = new Set(colourList(values.ignore).map(toHex));
+  const inks = found
+    .filter((c) => (values['include-neutrals'] || !c.neutral) && !ignored.has(toHex(c.paint)))
+    .map(({ paint, alpha }) => ({ paint, alpha }));
+  for (const paint of [...colourList(values.colors), ...colourList(values.add)]) {
+    // The same colour listed twice by hand is two series in one colour, which is a collision.
+    if (file === undefined || !inks.some((k) => toHex(k.paint) === toHex(paint)))
+      inks.push({ paint, alpha: 1 });
+  }
+  if (inks.length > 40) throw new UsageError('At most 40 colours can be tested at once.');
+  if (inks.length === 0)
+    throw new Error('No data colours were found. Name them with --add, or use --include-neutrals.');
+  const locked = new Set(colourList(values.lock).map(toHex));
+  for (const hex of locked)
+    if (!inks.some((k) => toHex(k.paint) === hex))
+      throw new UsageError(`--lock ${hex} is not one of the tested colours.`);
+
+  const report = check(inks, options);
+  const lines: string[] = [];
+  const skipped = found
+    .filter((c) => c.neutral && !values['include-neutrals'])
+    .map((c) => toHex(c.paint));
+  lines.push(`Background  ${toHex(options.background)}`);
+  lines.push(`Colours     ${inks.map(inkHex).join(' ')}`);
+  if (skipped.length)
+    lines.push(`Not tested  ${skipped.join(' ')} (neutral; test with --include-neutrals)`);
+  for (const note of notes) lines.push(`Note        ${note}`);
+  lines.push('');
+  const mark = (rule: Rule, n: number): string =>
+    n === 0 ? 'pass' : options.require.includes(rule) ? 'FAIL' : 'warn';
+
+  lines.push(
+    `${mark('cvd', report.failures.cvd)}  colour vision: ${report.failures.cvd} of ${report.pairs.length} pairs closer than ${options.threshold} (CIEDE2000, severity ${options.severity})`,
+  );
+  const collisions = report.pairs
+    .filter((p) => p.collides)
+    .sort((x, y) => x.worstDeltaE - y.worstDeltaE);
+  for (const p of collisions)
+    lines.push(
+      `      ${inkHex(inks[p.a]!)} ${inkHex(inks[p.b]!)}  ${VISIONS.map((v) => `${v} ${p.deltaE[v].toFixed(1)}${p.deltaE[v] < options.threshold ? '*' : ''}`).join('  ')}`,
+    );
+  lines.push(
+    `${mark('contrast', report.failures.contrast)}  contrast: ${report.failures.contrast} of ${inks.length} colours below ${options.minContrast}:1 on the background (WCAG 2.2 SC 1.4.11)`,
+  );
+  report.colours.forEach((c, i) => {
+    // Floor, so that 2.999 is never shown as 3.00.
+    if (c.lowContrast)
+      lines.push(`      ${inkHex(inks[i]!)}  ${(Math.floor(c.contrast * 100) / 100).toFixed(2)}:1`);
+  });
+  lines.push(
+    `${mark('grey', report.failures.grey)}  greyscale print: ${report.failures.grey} of ${report.pairs.length} pairs closer than ${options.greyThreshold} in lightness`,
+  );
+
+  let out = inks;
+  let final = report;
+  let code = report.passed ? 0 : 1;
+  const wantsPalette = values.format !== 'text' && values.format !== 'json';
+  if (values.fix !== undefined || wantsPalette) {
+    const result = repair(
+      inks,
+      options,
+      inks.map((k) => locked.has(toHex(k.paint))),
+    );
+    if (!result.ok) {
+      process.stderr.write(
+        'cvdproof: no palette was found that meets these limits. Use fewer colours, unlock some, lower --threshold, or add labels, markers or dashes.\n',
+      );
+      code = 1;
+    } else {
+      out = result.inks;
+      final = check(out, options);
+      code = 0;
+      lines.push('', `Repair      ${result.changed} of ${inks.length} colours changed`);
+      out.forEach((k, i) => {
+        if (inkHex(k) !== inkHex(inks[i]!)) lines.push(`      ${inkHex(inks[i]!)} -> ${inkHex(k)}`);
+      });
+      if (values.fix !== undefined) {
+        const changes = out.map((k, i) => ({ from: inks[i]!.paint, to: k.paint }));
+        writeFixed(values.fix, changes);
+        lines.push(`Wrote       ${values.fix}`);
+      }
+    }
+  }
+
+  if (values.format === 'text') process.stdout.write(lines.join('\n') + '\n');
+  else if (values.format === 'json') process.stdout.write(toJson(out, final, options));
+  else if (code === 0)
+    process.stdout.write(toSnippet(values.format as Exclude<Format, 'json'>, out));
+  return code;
+
+  function writeFixed(path: string, changes: { from: Rgb; to: Rgb }[]): void {
+    const kind = extname(path).toLowerCase();
+    if (doc && kind === '.svg') writeFileSync(path, serialise(recolourSvg(doc, changes)));
+    else if (bitmap && kind === '.png') {
+      const fixed = recolourRaster(bitmap, options.background, changes);
+      const png = new PNG({ width: fixed.width, height: fixed.height });
+      png.data = Buffer.from(fixed.data);
+      writeFileSync(path, PNG.sync.write(png));
+    } else
+      throw new UsageError(
+        doc
+          ? '--fix must name an .svg file.'
+          : bitmap
+            ? '--fix must name a .png file.'
+            : '--fix needs a chart file.',
+      );
+  }
+}
+
+try {
+  process.exitCode = main(process.argv.slice(2));
+} catch (e) {
+  process.stderr.write(`cvdproof: ${(e as Error).message}\n`);
+  process.exitCode = 2;
+}

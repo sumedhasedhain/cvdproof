@@ -31,6 +31,9 @@ export interface Extraction {
 
 export const MAX_PIXELS = 16_000_000;
 export const MAX_COLOURS = 24;
+export const MANY_COLOURS = 12;
+export const CONTINUOUS_NOTE =
+  'This looks like a photograph or a continuous colour scale. cvdproof compares separate colours, so the list below may be incomplete and a repair is not meaningful for a scale.';
 
 const pack = (r: number, g: number, b: number): number => (r << 16) | (g << 8) | b;
 export const unpack = (v: number): Rgb => [v >> 16, (v >> 8) & 255, v & 255];
@@ -59,6 +62,20 @@ function project(p: Rgb, a: Rgb, b: Rgb): { t: number; off: number } {
   return { t, off: Math.hypot(e[0] - t * d[0], e[1] - t * d[1], e[2] - t * d[2]) };
 }
 
+/** True when p is close to a mixture of all three colours, with a real share of a and b. */
+function inTriangle(p: Rgb, base: Rgb, a: Rgb, b: Rgb): boolean {
+  const minus = (x: Rgb, y: Rgb): Rgb => [x[0] - y[0], x[1] - y[1], x[2] - y[2]];
+  const dot = (x: Rgb, y: Rgb): number => x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+  const [u, v, w] = [minus(a, base), minus(b, base), minus(p, base)];
+  const [uu, uv, vv] = [dot(u, u), dot(u, v), dot(v, v)];
+  const det = uu * vv - uv * uv;
+  if (det < 1) return false;
+  const s = (dot(w, u) * vv - dot(w, v) * uv) / det;
+  const t = (dot(w, v) * uu - dot(w, u) * uv) / det;
+  const off = Math.hypot(...w.map((x, i) => x - s * u[i]! - t * v[i]!));
+  return s > 0.05 && t > 0.05 && s + t < 1 && off < 14;
+}
+
 /** True when p is a blend of two different neighbours, which is what anti-aliasing produces. */
 function isBlend(p: number, n1: number, n2: number): boolean {
   if (p === n1 || p === n2 || n1 === n2) return false;
@@ -69,13 +86,90 @@ function isBlend(p: number, n1: number, n2: number): boolean {
   return t > 0.04 && t < 0.96 && off < 8;
 }
 
+interface Cluster {
+  key: number;
+  lab: Lab;
+  n: number;
+  flat: number;
+  sum: [number, number, number];
+}
+
+/** A colour must form at least one connected mark this many pixels across, or have solid area. */
+const MIN_MARK = 18;
+
+/** Measures where the colours lie: the size of their largest mark, and which colours they touch. */
+function layout(
+  px: Int32Array,
+  width: number,
+  height: number,
+  clusters: readonly Cluster[],
+  labelOf: ReadonlyMap<number, Cluster>,
+): { extent: Map<Cluster, number>; touching: (a: Cluster, b: Cluster) => number } {
+  const index = new Map(clusters.map((c, i) => [c, i]));
+  const labels = Int16Array.from(px, (v) => {
+    const c = labelOf.get(v);
+    return c ? (index.get(c) ?? -1) : -1;
+  });
+  const size = clusters.length;
+  const extent = new Float64Array(size);
+  const pixels = new Float64Array(size);
+  const touch = new Float64Array(size * size);
+  const seen = new Uint8Array(px.length);
+  const stack: number[] = [];
+  const near = new Set<number>();
+  for (let start = 0; start < px.length; start++) {
+    const label = labels[start]!;
+    if (label < 0) continue;
+    const x0 = start % width;
+    const y0 = (start - x0) / width;
+    pixels[label]!++;
+    near.clear();
+    for (let y = Math.max(0, y0 - 2); y <= Math.min(height - 1, y0 + 2); y++)
+      for (let x = Math.max(0, x0 - 2); x <= Math.min(width - 1, x0 + 2); x++) {
+        const other = labels[y * width + x]!;
+        if (other >= 0 && other !== label) near.add(other);
+      }
+    for (const other of near) touch[label * size + other]!++;
+    if (seen[start]) continue;
+    seen[start] = 1;
+    stack.push(start);
+    let [left, right, top, bottom] = [x0, x0, y0, y0];
+    while (stack.length) {
+      const i = stack.pop()!;
+      const cx = i % width;
+      const cy = (i - cx) / width;
+      left = Math.min(left, cx);
+      right = Math.max(right, cx);
+      top = Math.min(top, cy);
+      bottom = Math.max(bottom, cy);
+      for (let y = Math.max(0, cy - 2); y <= Math.min(height - 1, cy + 2); y++)
+        for (let x = Math.max(0, cx - 2); x <= Math.min(width - 1, cx + 2); x++) {
+          const k = y * width + x;
+          if (!seen[k] && labels[k] === label) {
+            seen[k] = 1;
+            stack.push(k);
+          }
+        }
+    }
+    extent[label] = Math.max(extent[label]!, right - left + 1, bottom - top + 1);
+  }
+  return {
+    extent: new Map(clusters.map((c, i) => [c, extent[i]!])),
+    touching: (a, b) => {
+      const i = index.get(a)!;
+      return touch[i * size + index.get(b)!]! / Math.max(1, pixels[i]!);
+    },
+  };
+}
+
 /**
  * Finds the solid colours of a rendered chart.
  *
  * 1. The most common colour is the background.
  * 2. A pixel lying between two opposite neighbours in colour is an anti-aliased edge: skipped.
  * 3. The rest are counted and near-identical colours are merged around the most common ones.
- * 4. A weak colour lying on the line between two stronger ones is a leftover blend: dropped.
+ * 4. Specks too small to be a mark are dropped: coloured fringes around text.
+ * 5. A colour between two others is dropped if it is rare or mostly hugs one of them: a blurred edge.
  */
 export function extractRaster(bitmap: Bitmap, lossy = false): Extraction {
   const { width, height } = bitmap;
@@ -127,15 +221,9 @@ export function extractRaster(bitmap: Bitmap, lossy = false): Extraction {
     }
   }
 
-  interface Cluster {
-    key: number;
-    lab: Lab;
-    n: number;
-    flat: number;
-    sum: [number, number, number];
-  }
   const home = toOklab(background);
   const clusters: Cluster[] = [];
+  const labelOf = new Map<number, Cluster>();
   const ranked = [...solid].sort((a, b) => b[1].n - a[1].n || a[0] - b[0]);
   const total = ranked.reduce((s, [, e]) => s + e.n, 0);
   for (const [key, e] of ranked.slice(0, 20_000)) {
@@ -148,6 +236,7 @@ export function extractRaster(bitmap: Bitmap, lossy = false): Extraction {
       cluster = { key, lab, n: 0, flat: 0, sum: [0, 0, 0] };
       clusters.push(cluster);
     }
+    labelOf.set(key, cluster);
     cluster.n += e.n;
     cluster.flat += e.flat;
     rgb.forEach((v, k) => (cluster.sum[k]! += v * e.n));
@@ -155,28 +244,56 @@ export function extractRaster(bitmap: Bitmap, lossy = false): Extraction {
   clusters.sort((a, b) => b.n - a.n);
 
   const minimum = Math.max(lossy ? 40 : 10, total * 0.0008);
-  const kept: Cluster[] = [];
-  for (const c of clusters) {
-    if (c.n < minimum) break;
+  const strong = clusters.filter((c) => c.n >= minimum).slice(0, 200);
+  const solidArea = (c: Cluster): boolean => c.flat >= 12 && c.flat >= c.n * 0.15;
+  const { touching } = layout(px, width, height, strong, labelOf);
+
+  /** The stronger colour that c is only a blurred edge of, if there is one. */
+  const parentOf = (c: Cluster): Cluster | undefined => {
+    if (solidArea(c)) return undefined;
     const rgb = unpack(c.key);
-    const solidArea = c.flat >= 12 && c.flat >= c.n * 0.15;
-    const anchors = [background, ...kept.map((k) => unpack(k.key))];
-    const blend =
-      !solidArea &&
-      kept.some((k) =>
-        anchors.some((other) => {
-          const { t, off } = project(rgb, other, unpack(k.key));
-          return t > 0.05 && t < 0.97 && off < 14 && c.n < k.n * 0.35;
-        }),
+    const hugged = strong.filter((k) => k !== c && touching(c, k) >= 0.5);
+    const tint = hugged.find((k) => {
+      const { t, off } = project(rgb, background, unpack(k.key));
+      return t > 0.05 && t < 0.97 && off < 14;
+    });
+    if (tint) return tint;
+    const larger = strong.filter((k) => k !== c && c.n < k.n * 0.35);
+    return larger.find((k) => {
+      const end = unpack(k.key);
+      // Where two shapes meet, each is blended with the background and then with the other.
+      if (
+        hugged.includes(k) &&
+        hugged.some((h) => h !== k && inTriangle(rgb, background, unpack(h.key), end))
+      )
+        return true;
+      return [background, ...larger.filter((m) => m !== k).map((m) => unpack(m.key))].some(
+        (other) => {
+          const { t, off } = project(rgb, other, end);
+          return t > 0.05 && t < 0.97 && off < 14;
+        },
       );
-    if (!blend) kept.push(c);
-  }
+    });
+  };
+  const parents = new Map(strong.map((c) => [c, parentOf(c)]));
+  const rootOf = (c: Cluster): Cluster => {
+    let root = c;
+    for (let hops = 0; hops < 50; hops++) {
+      const next = parents.get(root);
+      if (!next) break;
+      root = next;
+    }
+    return root;
+  };
+  for (const [key, c] of labelOf) labelOf.set(key, rootOf(c));
+  const roots = strong.filter((c) => !parents.get(c));
+  const { extent } = layout(px, width, height, roots, labelOf);
+  // Sub-pixel text rendering leaves coloured fringes, but only in specks the size of a letter.
+  const kept = roots.filter((c) => solidArea(c) || extent.get(c)! >= MIN_MARK);
 
   const notes: string[] = [];
-  if (kept.length > MAX_COLOURS)
-    notes.push(
-      `More than ${MAX_COLOURS} colours were found; only the most common are listed. A photograph or a continuous colour scale cannot be checked as a set of separate colours.`,
-    );
+  const covered = kept.reduce((sum, c) => sum + c.n, 0) / Math.max(1, total);
+  if (kept.length > MANY_COLOURS || (total > 0 && covered < 0.4)) notes.push(CONTINUOUS_NOTE);
   if (lossy)
     notes.push(
       'JPEG compression blurs thin lines, so only solid areas were read. Use a PNG or SVG if a colour is missing.',

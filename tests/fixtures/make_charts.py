@@ -52,3 +52,7 @@ for i, c in enumerate(["#56b4e9", "#0072b2", "#d55e00"]):
     ax.plot(x, np.cos(x / 2 + i) + i, color=c, lw=1.0)
 fig.patch.set_facecolor("#10141a"); ax.set_facecolor("#10141a")
 save(fig, "mpl-dark-thin", "png")
+
+fig, ax = plt.subplots(figsize=(7, 4.2), dpi=100)
+ax.imshow(np.add.outer(np.arange(60), np.arange(90)), cmap="viridis", aspect="auto")
+save(fig, "mpl-heatmap", "png")

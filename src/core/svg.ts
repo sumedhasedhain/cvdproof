@@ -1,5 +1,5 @@
 import { isNeutral, parseColour, toHex, type Rgb } from './color.ts';
-import { MAX_COLOURS, type Extraction } from './raster.ts';
+import { CONTINUOUS_NOTE, MANY_COLOURS, MAX_COLOURS, type Extraction } from './raster.ts';
 
 /**
  * A strict SVG reader and writer. The input is parsed into a tree, only listed elements, attributes
@@ -553,24 +553,19 @@ export function extractSvg(doc: SvgDocument): Extraction {
     notes.push(
       'Some colours use CSS that cvdproof does not read (such as var() or :hover rules). Add them by hand if they carry data.',
     );
-  if (all.length > MAX_COLOURS)
-    notes.push(
-      `More than ${MAX_COLOURS} colours were found; only the most used are listed. A continuous colour scale cannot be checked as a set of separate colours.`,
-    );
+  if (all.length > MANY_COLOURS) notes.push(CONTINUOUS_NOTE);
   if (all.some((e) => e.alpha < 1))
     notes.push(
       'Translucent colours are measured as they appear on the background, not where they overlap.',
     );
   return {
     background,
-    colours: all
-      .slice(0, MAX_COLOURS)
-      .map((e) => ({
-        paint: e.paint,
-        alpha: e.alpha,
-        share: e.n / total,
-        neutral: isNeutral(e.paint),
-      })),
+    colours: all.slice(0, MAX_COLOURS).map((e) => ({
+      paint: e.paint,
+      alpha: e.alpha,
+      share: e.n / total,
+      neutral: isNeutral(e.paint),
+    })),
     notes,
   };
 }
